@@ -1,8 +1,9 @@
 import "std/testing";
 const choose(flag: bool): i32 = {
-    compile_if flag { return 53; } else { return 59; }
+    if flag { return 53; } else if !flag { return 59; }
+    else { let invalid: Missing = missing(); }
 };
-compile_if choose(true) == 53 && choose(false) == 59 {
+if choose(true) == 53 && choose(false) == 59 {
     const selected: i32 = 61;
 } else { const rejected = missing; }
 

@@ -44,7 +44,7 @@ public:
     [[nodiscard]] TypeCheckResult check(bool check_unsafe = false);
     // Module loading requests semantic decisions before loading selected imports.
     [[nodiscard]] CompileConditionResult select_compile_conditions(
-        const std::vector<std::pair<std::size_t, const CompileIfDecl *>> &conditions);
+        const std::vector<std::pair<std::size_t, const IfDecl *>> &conditions);
 
 private:
     HIRTypeTable checked_types(SourceBindings &symbols);
@@ -187,7 +187,7 @@ private:
         std::optional<HIRType> result;
         std::vector<GenericParameter> parameters;
         std::unordered_map<std::variant<const TypeExpr *, const ConstraintExpr *>, TypeId> types;
-        VariadicEffects variadic_effects;
+        EffectOperationUses operation_uses;
     };
 
     struct EffectImplementation {
@@ -344,6 +344,7 @@ private:
             return result;
         }
     };
+    std::vector<MethodSelection> receiver_methods(const HIRType &input, const Expr &selector) const;
     std::vector<MethodSelection> method_candidates(const HIRType &input, std::string_view name,
         std::optional<HIRType> interface = std::nullopt) const;
     mutable std::unordered_map<MethodCandidateKey, std::vector<MethodSelection>,
@@ -465,19 +466,20 @@ private:
     void execute_compile_error(const Expr &expression, std::size_t file,
         const std::unordered_map<std::string, SymbolId> &parameters);
 
+    enum class ConstantContext { Required, Ordinary, Condition };
     std::optional<ConstantExpression> resolve_constant_syntax(const Expr &expression,
         std::size_t file, const std::unordered_map<std::string, SymbolId> &parameters,
-        bool type_query = true);
+        ConstantContext context = ConstantContext::Required);
     std::optional<std::uint64_t> alignment_value(const ExprPtr &expression, std::size_t file,
         const std::unordered_map<std::string, SymbolId> &parameters, SourceSpan span);
     std::optional<ConstantExpression> resolve_constant_projection_syntax(const Expr &expression,
         std::size_t file, const std::unordered_map<std::string, SymbolId> &parameters);
     std::optional<ConstantExpression> resolve_constant_operator_syntax(const Expr &expression,
         std::size_t file, const std::unordered_map<std::string, SymbolId> &parameters,
-        bool type_query);
+        ConstantContext context);
     std::optional<ConstantExpression> resolve_constant_value_syntax(const Expr &expression,
         std::size_t file, const std::unordered_map<std::string, SymbolId> &parameters,
-        bool type_query);
+        ConstantContext context);
     std::optional<ConstantExpression> resolve_constant_slice_syntax(const Expr &expression,
         std::size_t file, const std::unordered_map<std::string, SymbolId> &parameters);
     std::optional<ConstantExpression> resolve_type_predicate(const Expr &expression,
@@ -539,12 +541,18 @@ private:
     void add_function_parameter(const Parameter &parameter, const FuncDecl &function);
     void add_poisoned_local(const std::string &name);
     void check_condition(const Expr &expression);
-    std::optional<bool> check_compile_condition(const Expr &expression);
+    std::optional<bool> evaluate_condition(
+        const ConstantExpression &value, SourceSpan span, std::string_view keyword);
+    std::optional<ConstantExpression> control_constant(const Expr &expression);
+    void check_conditional_statement(const Stmt &statement);
+    void check_selected_block(const Stmt &statement, const std::vector<StmtPtr> *body);
+    const SwitchCase *select_constant_case(const Stmt &statement, const ConstantExpression &value);
     void check_if_case(const Stmt &statement);
     [[nodiscard]] std::optional<EnumPatternInfo> check_enum_pattern(const EnumPattern &pattern,
         const HIRType &inspected, const TypeDecl &enum_type, std::string_view context);
     void check_return(const Stmt &statement);
     void check_switch(const Stmt &statement);
+    void check_runtime_switch(const Stmt &statement);
 
     enum class ExpectedTypeDiagnosticOwner { Expression, Caller };
     std::optional<HIRType> infer_expression(const Expr &expression,
@@ -577,6 +585,7 @@ private:
     std::optional<HIRType> infer_array_literal(const Expr &expression);
     std::optional<HIRType> infer_unary(const Expr &expression);
     void resolve_equality(const Expr &expression);
+    void check_tuple_equality(TypeId tuple);
     std::optional<HIRType> infer_binary(ScalarOperator operation, const Expr &left_expression,
         const Expr &right_expression, SourceSpan span, bool assignment = false);
     std::optional<HIRType> infer_call(const Expr &expression, const HIRType *expected);
@@ -593,19 +602,18 @@ private:
     std::tuple<CheckedEffectDispatch, std::vector<HIRType>, bool> check_control(
         const HandlerSelection &selection, const InterfaceMethod &operation,
         const FunctionRef &member, const HIRType *result_type,
-        const CheckedExpressions *previous = nullptr,
-        std::optional<std::size_t> arity = std::nullopt);
-    std::vector<std::optional<std::size_t>> operation_arities(
-        const HandlerSelection &selection, const InterfaceMethod &operation);
+        const CheckedExpressions *previous = nullptr, const EffectOperationUse &use = { });
+    EffectOperationUses operation_uses(const HandlerSelection &selection,
+        const InterfaceMethod &operation, const FuncDecl &member);
     void check_handler_dispatches(const HandlerScope *scope = nullptr);
     std::optional<HIRType> infer_resume(const Expr &expression);
-    void require_effect(const HIRType &effect, SourceSpan span,
-        std::optional<std::pair<std::string, std::size_t>> variadic = std::nullopt,
-        std::string_view operation = { });
+    void require_effect(const HIRType &effect, SourceSpan span, std::string_view operation = { },
+        std::optional<std::size_t> arity = std::nullopt,
+        const std::vector<GenericArgument> &arguments = { });
     void add_catch_dispatch(
         HandlerScope &scope, const HIRType &effect, const InterfaceMethod &operation);
-    void require_variadic_effects(
-        const VariadicEffects &effects, TypeSubstitution &substitution, SourceSpan span);
+    void require_operation_uses(
+        const EffectOperationUses &effects, TypeSubstitution &substitution, SourceSpan span);
     CheckedEffectBounds checked_effect_bound(
         const FuncDecl &function, const EffectRequirements &escaping_effects, bool validate);
     void report_effect_bound(const FuncDecl &function, const EffectRequirements &requirements,
@@ -619,6 +627,10 @@ private:
         std::optional<std::pair<const Expr *, HIRType>> implicit_first = std::nullopt);
     std::size_t function_instance(const FuncDecl &function, std::size_t arity,
         const std::vector<GenericArgument> &arguments = { });
+    void defer_current_function();
+    bool concrete_arguments(const std::vector<GenericArgument> &arguments);
+    void select_function_instance(
+        const Expr &call, const FuncDecl &function, const std::vector<GenericArgument> &arguments);
     std::unordered_set<const FuncDecl *> conditional_functions_;
     std::vector<GenericArgument> function_instance_arguments(
         const FuncDecl &function, const std::vector<GenericArgument> &arguments) const;
@@ -710,7 +722,9 @@ private:
     bool inferring_handler_result_ = false;
     bool handler_result_undetermined_ = false;
     std::vector<HIRType> handler_result_candidates_;
-    std::size_t loop_depth_ = 0;
+    enum class BranchContext { Ordinary, Selected, Runtime };
+    BranchContext branch_context_ = BranchContext::Ordinary;
+    const Stmt *current_loop_ = nullptr;
     std::size_t expression_depth_ = 0;
     bool inferring_assignment_target_ = false;
     std::unordered_map<const Expr *, TypeId> solved_expression_types_;
@@ -721,14 +735,15 @@ private:
     std::unordered_map<const FuncDecl *, EffectRequirements> direct_effects_;
     std::unordered_map<const FuncDecl *, EffectRequirements> inferred_effects_;
     std::unordered_map<const FuncDecl *, std::vector<const FuncDecl *>> effect_dependencies_;
-    std::unordered_map<const FuncDecl *, VariadicEffects> direct_variadic_effects_;
-    std::unordered_map<const FuncDecl *, VariadicEffects> inferred_variadic_effects_;
+    std::unordered_map<const FuncDecl *, EffectOperationUses> direct_operation_uses_;
+    std::unordered_map<const FuncDecl *, EffectOperationUses> inferred_operation_uses_;
     std::vector<HandlerSelection> handler_checks_;
     CheckedExpressions facts_;
     GenericBindings effect_arguments_;
     std::optional<std::size_t> variadic_arity_;
     std::vector<CheckedFunctionInstance> function_instances_;
     const CheckedExpressions *signature_facts_ = nullptr;
+    const CheckedExpressions *template_facts_ = nullptr;
     std::vector<GenericParameter> active_generic_parameters_;
     std::vector<CheckedEffectDispatch> effect_dispatches_;
     const Expr *adapting_closure_ = nullptr;

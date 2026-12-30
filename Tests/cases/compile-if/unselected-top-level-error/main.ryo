@@ -1,4 +1,4 @@
-compile_if false {
+if false {
     compile_error("discarded branch diagnostic");
 } else {
     func main() {}

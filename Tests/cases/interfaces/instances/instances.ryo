@@ -118,3 +118,21 @@ test "interface Self results preserve value and pointer identity" {
 instance Eq[Witness[T]] for Witness[T] {
     func eq(self: Self, other: Self) bool { return true; }
 }
+
+instance Eq[Flagged[T, N, Enabled]] for Flagged[T, N, Enabled] {
+    func eq(self: Self, other: Self) bool {
+        if Enabled { return self.value == other.value; } else { return true; }
+    }
+}
+
+func same[T](value: T) bool { return value == value; }
+
+test "tuple equality uses specialized element implementations" {
+    let first = Flagged[i32, 3, true]{value: 1};
+    let second = Flagged[i32, 3, true]{value: 2};
+    testing.expect(same((first, 1)));
+    testing.expect(((first, 1), 2) != ((second, 1), 2));
+    let left = Flagged[i32, 3, false]{value: 1};
+    let right = Flagged[i32, 3, false]{value: 2};
+    testing.expect((left, 1).eq((right, 1)));
+}

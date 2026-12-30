@@ -2,8 +2,8 @@ import "std/testing";
 import "std/sys";
 
 func selected() i32 {
-    compile_if false { missing_function(); } else if true {
-        compile_if sys.target.pointer_width == 64 { return 41; } else { unavailable(); }
+    if false { missing_function(); } else if true {
+        if sys.target.pointer_width == 64 { return 41; } else { unavailable(); }
     } else { return missing(); }
 }
 
@@ -11,20 +11,80 @@ test "local selection scopes return and loop control" {
     const enabled = true;
     var sum: i32 = 0;
     var count: i32 = 0;
+    while 1 + 2 == 4 {
+        compile_error("discarded loop");
+        let invalid: Missing = missing();
+    }
     while count < 3 {
         count += 1;
-        compile_if enabled {
+        if enabled {
             let value: i32 = selected();
             sum += value;
             continue;
         } else { missing_function(); }
         sum += 1000;
     }
-    compile_if false { unavailable(); }
+    if false { compile_error("discarded local diagnostic"); unavailable(); }
     let value: i32 = 7;
     testing.expect(sum == 123);
     testing.expect(value == 7);
-    compile_if true { let value: bool = true; testing.expect(value); }
+    if true { let value: bool = true; testing.expect(value); }
+}
+
+func select(flag: bool) i32 {
+    if 1 + 2 == 4 {
+        missing();
+    } else if flag {
+        if true { return 7; } else if missing() { return 11; }
+    } else if 2 * 3 == 6 {
+        return 13;
+    } else {
+        let invalid: Missing = false;
+    }
+}
+
+test "constant conditions and runtime conditions can share a chain" {
+    testing.expect_eq(7, select(true));
+    testing.expect_eq(13, select(false));
+}
+
+type Choice[T] enum { Some(T), None }
+
+func loop_return() i32 {
+    while true {
+        while true { break; }
+        if false { break; }
+        return 5;
+        break;
+    }
+}
+
+func payload() i32 {
+    switch Choice.Some(i32(5)) {
+        case Choice.None: missing();
+        case Choice.Some(value):
+            value += 2;
+            return value;
+        case _: compile_error("discarded fallback");
+    }
+}
+
+test "constant switch selects one scoped block and preserves loop control" {
+    testing.expect_eq(5, loop_return());
+    testing.expect_eq(7, payload());
+    var count: i32 = 0;
+    while true {
+        count += 1;
+        switch 1 + 2 {
+            case 2: missing();
+            case 3:
+                if count == 1 { continue; }
+                break;
+            case missing_label(): missing();
+        }
+    }
+    switch false { case true: missing(); }
+    testing.expect_eq(2, count);
 }
 
 // RUN: test --opt-level=0

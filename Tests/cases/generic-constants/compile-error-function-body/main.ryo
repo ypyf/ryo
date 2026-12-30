@@ -2,7 +2,19 @@ func fail(const n: usize) usize {
     if n == 0 { compile_error("zero"); }
     return n;
 }
-func main() { fail(1); }
+func main() {
+    if true { compile_error("selected local branch"); }
+    switch 3 {
+        case 3: compile_error("selected case");
+        case _: compile_error("discarded case");
+    }
+    fail(0);
+}
 // RUN: run
 // EXIT: 1
-// STDERR-CONTAINS: "compile_error requires a constant-evaluation context"
+// DIAGNOSTIC-COUNT: 3
+// STDERR-CONTAINS: "selected case"
+// STDERR-ABSENT: "discarded case"
+// STDERR-CONTAINS: "selected local branch"
+// STDERR-CONTAINS: "zero"
+// STDERR-ABSENT: "requires a constant-evaluation context"

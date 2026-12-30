@@ -831,15 +831,6 @@ TypeChecker::ConstantBlockResult TypeChecker::execute_constant_statement(const S
             return result;
         break;
     }
-    case Stmt::Kind::CompileIf: {
-        const auto selected = check_compile_condition(*statement.expression);
-        if (selected) {
-            auto result = execute_constant_block(*selected ? statement.body : statement.else_body);
-            if (result.flow != ConstantBlockResult::Flow::Next)
-                return result;
-        }
-        break;
-    }
     case Stmt::Kind::If: {
         if (!statement.pattern) {
             auto saved_pending = std::exchange(pending_type_captures_, { });
@@ -849,16 +840,11 @@ TypeChecker::ConstantBlockResult TypeChecker::execute_constant_statement(const S
             type_capture_scopes_.emplace_back();
             auto value = execute_constant_expression(*statement.expression);
             ConstantBlockResult result;
-            bool condition = false;
             if (value) {
-                const auto scalar = evaluate(*value);
-                if (!scalar || !std::holds_alternative<bool>(*scalar)) {
-                    report(current_file_, "if condition must have type bool",
-                        statement.expression->span);
-                } else {
-                    condition = std::get<bool>(*scalar);
+                if (const auto selected
+                    = evaluate_condition(*value, statement.expression->span, "if")) {
                     collect_type_captures_ = false;
-                    if (condition) {
+                    if (*selected) {
                         for (const auto &[name, capture] : pending_type_captures_) {
                             if (capture.is_type()) {
                                 type_capture_scopes_.back().emplace(
@@ -971,13 +957,8 @@ TypeChecker::ConstantBlockResult TypeChecker::execute_constant_while(const Stmt 
         const auto condition = execute_constant_expression(*statement.expression);
         if (!condition)
             return { };
-        const auto value = evaluate(*condition);
-        if (!value || !std::holds_alternative<bool>(*value)) {
-            report(
-                current_file_, "while condition must have type bool", statement.expression->span);
-            return { };
-        }
-        if (!std::get<bool>(*value))
+        const auto value = evaluate_condition(*condition, statement.expression->span, "while");
+        if (!value || !*value)
             return { };
         auto result = execute_constant_block(statement.body);
         if (diagnostics_.size() != checkpoint)
@@ -989,129 +970,105 @@ TypeChecker::ConstantBlockResult TypeChecker::execute_constant_while(const Stmt 
     }
 }
 
+const SwitchCase *TypeChecker::select_constant_case(
+    const Stmt &statement, const ConstantExpression &value)
+{
+    const auto inspected = resolve_alias(constant_type(value));
+    const auto *enum_type = find_enum(inspected);
+    if (!enum_type) {
+        if (!constant_integer_type(inspected) && constant_primitive(inspected) != bool_type_) {
+            report(current_file_, "value switch requires an integer or bool value",
+                statement.expression->span);
+            return nullptr;
+        }
+        if (!convert_constant_value(value, inspected, statement.expression->span))
+            return nullptr;
+    }
+    const SwitchCase *fallback = nullptr;
+    for (const auto &clause : statement.cases) {
+        if (clause.wildcard) {
+            if (fallback)
+                report(current_file_, "duplicate switch default case", statement.span);
+            fallback = &clause;
+            continue;
+        }
+        if (enum_type) {
+            if (!clause.pattern) {
+                report(current_file_, "enum switch case must be an enum pattern",
+                    clause.value ? clause.value->span : statement.span);
+                return nullptr;
+            }
+            const auto &pattern = *clause.pattern;
+            if (pattern.variant != value.variant_name)
+                continue;
+            if (pattern.enum_type)
+                refresh_type_syntax(*pattern.enum_type);
+            if (check_enum_pattern(pattern, inspected, *enum_type, "switch case"))
+                return &clause;
+            return nullptr;
+        }
+        if (!clause.value) {
+            report(current_file_, "value switch case must be a constant expression",
+                clause.pattern ? clause.pattern->span : statement.span);
+            return nullptr;
+        }
+        auto candidate = executing_constant_ ? execute_constant_expression(*clause.value)
+                                             : check_switch_case_value(*clause.value, inspected);
+        if (candidate && executing_constant_)
+            candidate
+                = convert_constant_value(std::move(*candidate), inspected, clause.value->span);
+        if (!candidate)
+            return nullptr;
+        if (candidate->dependent()) {
+            defer_current_function();
+            return nullptr;
+        }
+        if (*candidate == value)
+            return &clause;
+    }
+    if (enum_type && !fallback)
+        report(current_file_, "switch must cover the selected enum variant", statement.span);
+    return fallback;
+}
+
 TypeChecker::ConstantBlockResult TypeChecker::execute_constant_switch(const Stmt &statement)
 {
     const auto checkpoint = diagnostics_.size();
-
     const auto value = execute_constant_expression(*statement.expression);
     if (!value)
         return { };
-    const auto inspected = constant_type(*value);
-    const auto *enum_type = find_enum(inspected);
-    if (enum_type == nullptr || value->kind != ConstantExpression::Kind::Aggregate) {
-        const auto resolved = resolve_alias(inspected);
-        const bool scalar = constant_integer_type(resolved).has_value()
-            || constant_primitive(resolved) == bool_type_;
-        if (!scalar) {
-            report(current_file_, "value switch requires an integer or bool value",
-                statement.expression->span);
-            return { };
-        }
-        std::unordered_set<std::string> seen;
-        const std::vector<StmtPtr> *selected = nullptr;
-        const std::vector<StmtPtr> *fallback = nullptr;
-        for (std::size_t index = 0; index < statement.cases.size(); ++index) {
-            const auto &clause = statement.cases[index];
-            if (clause.wildcard) {
-                if (fallback)
-                    report(current_file_, "duplicate switch default case", statement.span);
-                fallback = &clause.body;
-                continue;
-            }
-            if (!clause.value) {
-                report(current_file_, "value switch case must be a constant expression",
-                    clause.pattern ? clause.pattern->span : statement.span);
-                continue;
-            }
-            auto case_value = execute_constant_expression(*clause.value);
-            if (!case_value)
-                continue;
-            case_value
-                = convert_constant_value(std::move(*case_value), inspected, clause.value->span);
-            if (!case_value)
-                continue;
-            if (!seen.insert(case_value->identity()).second) {
-                report(current_file_, "duplicate switch case value", clause.value->span);
-                continue;
-            }
-            if (!selected && case_value->identity() == value->identity())
-                selected = &clause.body;
-        }
-        if (!selected)
-            selected = fallback;
-        if (diagnostics_.size() != checkpoint)
-            return { };
-        if (selected) {
-            auto result = execute_constant_block(*selected);
-            if (result.flow != ConstantBlockResult::Flow::Next)
-                return result;
-        }
-        return { };
-    }
-    if (value->kind != ConstantExpression::Kind::Aggregate) {
-        report(current_file_, "pattern requires an enum value", statement.span);
-        return { };
-    }
-    const auto pattern_info = [&](const EnumPattern &pattern) {
-        if (pattern.enum_type) {
-            const auto type = TypeSubstitution(type_table_, effect_arguments_)
-                                  .apply(resolve_type_syntax(
-                                      *pattern.enum_type, current_file_, current_parameters()));
-            facts_.checked_type_expressions[&*pattern.enum_type] = type_table_.intern(type);
-        }
-        return check_enum_pattern(pattern, inspected, *enum_type, "compile-time pattern");
-    };
     const std::vector<StmtPtr> *selected = nullptr;
-    const std::vector<StmtPtr> *fallback = nullptr;
-    std::optional<EnumPatternInfo> selected_pattern;
+    const EnumPattern *binding = nullptr;
     if (statement.pattern) {
-        const auto info = pattern_info(*statement.pattern);
-        if (info) {
-            if (info->variant->name == value->variant_name) {
-                selected = &statement.body;
-                selected_pattern = info;
-            } else
-                selected = &statement.else_body;
+        const auto inspected = constant_type(*value);
+        const auto *enum_type = find_enum(inspected);
+        if (!enum_type || value->kind != ConstantExpression::Kind::Aggregate) {
+            report(current_file_, "pattern requires an enum value", statement.span);
+            return { };
         }
-    } else {
-        std::unordered_set<std::string> seen;
-        for (std::size_t index = 0; index < statement.cases.size(); ++index) {
-            const auto &arm = statement.cases[index];
-            if (arm.wildcard) {
-                if (fallback)
-                    report(current_file_, "duplicate switch default case", statement.span);
-                fallback = &arm.body;
-                continue;
-            }
-            if (!arm.pattern) {
-                report(current_file_, "enum switch case must be an enum pattern",
-                    arm.value ? arm.value->span : statement.span);
-                continue;
-            }
-            const auto info = pattern_info(*arm.pattern);
-            if (!info)
-                continue;
-            if (!seen.insert(info->variant->name).second)
-                report(current_file_, "duplicate switch case", arm.pattern->span);
-            if (info->variant->name == value->variant_name) {
-                selected = &arm.body;
-                selected_pattern = info;
-            }
-        }
-        if (!fallback && seen.size() != enum_type->variants.size())
-            report(
-                current_file_, "switch must cover every enum variant exactly once", statement.span);
-        if (!selected)
-            selected = fallback;
+        const auto &pattern = *statement.pattern;
+        if (pattern.enum_type)
+            refresh_type_syntax(*pattern.enum_type);
+        if (!check_enum_pattern(pattern, inspected, *enum_type, "compile-time pattern"))
+            return { };
+        if (pattern.variant == value->variant_name) {
+            selected = &statement.body;
+            binding = &pattern;
+        } else
+            selected = &statement.else_body;
+    } else if (const auto *clause = select_constant_case(statement, *value)) {
+        selected = &clause->body;
+        if (clause->pattern && find_enum(constant_type(*value)))
+            binding = &*clause->pattern;
     }
     if (diagnostics_.size() != checkpoint || !selected)
         return { };
     scopes_.emplace_back();
     constant_frames_.emplace_back();
     type_capture_scopes_.emplace_back();
-    if (selected_pattern && selected_pattern->binding && !value->elements.empty()) {
-        const auto id = type_table_.intern(*selected_pattern->payload_type);
-        const auto &name = *selected_pattern->binding;
+    if (binding && binding->binding) {
+        const auto id = facts_.resolved_pattern_payloads.at(binding);
+        const auto &name = *binding->binding;
         scopes_.back().emplace(name, LocalBinding { id, std::nullopt, false, nullptr });
         constant_frames_.back().emplace(
             name, ConstantFrameBinding { *value->elements.front(), id });

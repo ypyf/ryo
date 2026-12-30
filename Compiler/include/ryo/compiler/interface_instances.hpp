@@ -1,5 +1,6 @@
 #pragma once
 
+#include <map>
 #include <ryo/compiler/hir.hpp>
 
 namespace ryo::compiler {
@@ -14,6 +15,12 @@ struct InterfaceInstance {
     ConstraintSet constraints = { };
     // Positions correspond to the interface's directly declared methods.
     std::vector<FunctionId> methods;
+    // Generated calls such as tuple equality can only use checked concrete targets.
+    struct Specialization {
+        std::vector<GenericArgument> arguments;
+        FunctionId function;
+    };
+    std::map<std::size_t, std::vector<Specialization>> specialized_methods;
     // Variadic implementations are checked separately for each called arity.
     std::vector<std::optional<std::map<std::size_t, FunctionId>>> variadic_methods;
     std::size_t file_index = 0;

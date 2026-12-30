@@ -8,7 +8,7 @@ import { Failure } from "std/effects";
 pub type FileMode = types.FileMode;
 pub type StandardDescriptor = types.StandardDescriptor;
 
-compile_if sys.target.os == "windows" {
+if sys.target.os == "windows" {
     import "std/io/platform/windows" as platform;
     type FileDescriptor = ffi.c_uintptr_t;
 } else if sys.target.os == "linux" || sys.target.os == "macos" {

@@ -1,8 +1,11 @@
-func run(flag: bool) {
-    compile_if flag {}
+var flag = true;
+
+if false {
+    func main() {}
+} else if flag {
+    func main() {}
 }
-func main() { run(true); }
 
 // RUN: compile
 // EXIT: 1
-// STDERR-CONTAINS: "constant expression"
+// STDERR-CONTAINS: "module-level if condition must be a compile-time bool constant"

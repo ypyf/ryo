@@ -4,7 +4,7 @@ import "std/process/types" as types;
 
 type ThreadEntry = extern "C" func(*ffi.c_void) *ffi.c_void;
 
-compile_if sys.target.os == "linux" {
+if sys.target.os == "linux" {
     type ThreadHandle = ffi.c_ulong;
     type FcntlCommand(i32) enum { DuplicateCloseOnExec = 1030 }
     const descriptor_duplicate_close_on_exec: ffi.c_int =

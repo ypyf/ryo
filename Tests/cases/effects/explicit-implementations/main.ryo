@@ -37,7 +37,9 @@ test "state lifetime" {
 type Box[T] struct {value: T}
 type Read[T] effect { read() T; }
 instance Read[T] for Box[T] {
-    func read(self: Box[T]) T { return self.value; }
+    func read(self: Box[T]) T {
+        if T is bool { missing(); } else { return self.value; }
+    }
 }
 func generic[T](box: Box[T]) T { return Read.read() |> box; }
 test "generic implementation" {
@@ -90,7 +92,9 @@ test "implementation functions use ordinary direct calls" {
 
 type ControlledBox[T] struct {value: T}
 instance Read[T] for ControlledBox[T] {
-    control read(self: ControlledBox[T]) { return resume(self.value); }
+    control read(self: ControlledBox[T]) {
+        if T is bool { missing(); } else { return resume(self.value); }
+    }
 }
 func controlled_generic[T](box: ControlledBox[T]) T { return Read.read() |> box; }
 test "generic control specialization" {
@@ -101,11 +105,15 @@ test "generic control specialization" {
 type Echo effect { echo[T](value: T) T; }
 type Echoer struct {}
 instance Echo for Echoer {
-    func echo[T](self: Echoer, value: T) T { return value; }
+    func echo[T](self: Echoer, value: T) T {
+        if T is bool { missing(); } else { return value; }
+    }
 }
 type EchoControl struct {}
 instance Echo for EchoControl {
-    control echo[T](self: EchoControl, value: T) { return resume(value); }
+    control echo[T](self: EchoControl, value: T) {
+        if T is bool { missing(); } else { return resume(value); }
+    }
 }
 func echo_number() i64 uses {Echo} { return Echo.echo[i64](42); }
 func echo_text() []const u8 uses {Echo} { return Echo.echo("yes"); }
@@ -119,7 +127,12 @@ test "generic operations instantiate ordinary and control dispatch" {
 type Buffer effect { first[N: usize, T](values: [N]T) T; }
 type BufferReader struct {}
 instance Buffer for BufferReader {
-    func first[N: usize, T](self: Self, values: [N]T) T { return values[0]; }
+    func first[N: usize, T](self: Self, values: [N]T) T {
+        switch N {
+            case 0: compile_error("empty buffer");
+            case _: return values[0];
+        }
+    }
 }
 func read_buffer[N: usize, T](values: [N]T) T uses {Buffer} { return Buffer.first(values); }
 test "operation type and constant arguments flow through generic callers" {

@@ -1,5 +1,5 @@
 func main() {
-    compile_if true { let value: i32 = 1; }
+    if true { let value: i32 = 1; }
     let invalid: i32 = value;
 }
 

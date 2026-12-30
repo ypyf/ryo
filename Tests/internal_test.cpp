@@ -1713,6 +1713,11 @@ TEST_CASE("interface requirement verification guards generic and concrete IR")
                     { } })
                 .satisfied());
     }
+    SUBCASE("a runtime call requires a resolved target")
+    {
+        call->resolved_call.reset();
+        CHECK_FALSE(verify_hir(hir).valid());
+    }
     SUBCASE("invalid requirement signature")
     {
         call->resolved_call->interface_call->parameter_types.clear();

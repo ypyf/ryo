@@ -1,25 +1,25 @@
 import "std/sys";
 import "std/testing";
 
-compile_if sys.target.os == "linux" {
+if sys.target.os == "linux" {
     const selected_value: i32 = 11;
-    compile_if false { import "linux-unselected-check"; }
+    if false { import "linux-unselected-check"; }
 } else if sys.target.os == "windows" {
     const selected_value: i32 = 22;
-    compile_if false { import "windows-unselected-check"; }
+    if false { import "windows-unselected-check"; }
 } else if sys.target.os == "macos" && sys.target.arch == "arm64" {
     const selected_value: i32 = 33;
-    compile_if false { import "macos-unselected-check"; }
+    if false { import "macos-unselected-check"; }
 } else {
     const selected_value: i32 = 44;
-    compile_if false { import "fallback-unselected-check"; }
+    if false { import "fallback-unselected-check"; }
 }
 
 func selected() i32 { return selected_value; }
 func main() { selected(); }
 
 test "explicit target branch is selected" {
-    compile_if sys.target.os == "linux" {
+    if sys.target.os == "linux" {
         testing.expect(selected() == 11);
     } else if sys.target.os == "windows" {
         testing.expect(selected() == 22);

@@ -17,7 +17,7 @@ pub type FsError enum {
 pub type EntryKind = kinds.EntryKind;
 pub type PathKind = kinds.PathKind;
 
-compile_if sys.target.os == "windows" {
+if sys.target.os == "windows" {
     import "std/fs/platform/windows" as platform;
     type DirectoryHandle = platform.DirHandle;
 } else if sys.target.os == "linux" || sys.target.os == "macos" {
@@ -90,7 +90,7 @@ pub func open(path: []const u8) Dir uses {mem.Alloc, Failure[FsError]} {
         catch Failure.raise(_) => Failure.raise(FsError.AllocationFailed);
     defer cs.drop();
     var result: platform.OpenResult;
-    compile_if sys.target.os == "windows" {
+    if sys.target.os == "windows" {
         result = platform.open(cs.as_ptr()) catch Failure.raise(_) => {
             Failure.raise(FsError.AllocationFailed);
         };

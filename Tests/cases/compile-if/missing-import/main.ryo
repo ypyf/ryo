@@ -1,4 +1,4 @@
-compile_if sys.target.os == "linux" { func main() {} }
+if sys.target.os == "linux" { func main() {} }
 
 // RUN: compile
 // EXIT: 1

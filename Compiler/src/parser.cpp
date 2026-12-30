@@ -240,11 +240,11 @@ private:
         }
 
         while (!at_end()) {
-            if (at("compile_if")) {
-                auto conditional = parse_compile_if_decl();
+            if (at("if")) {
+                auto conditional = parse_if_decl();
                 if (!conditional)
                     return std::nullopt;
-                source.compile_ifs.push_back(std::move(*conditional));
+                source.conditional_declarations.push_back(std::move(*conditional));
                 continue;
             }
             if (at("compile_error")) {
@@ -332,12 +332,12 @@ private:
         return import;
     }
 
-    std::optional<CompileIfDecl> parse_compile_if_decl()
+    std::optional<IfDecl> parse_if_decl()
     {
         const auto start = current();
-        consume("compile_if");
-        CompileIfDecl conditional;
-        const auto parse_body = [&]() -> std::optional<CompileIfDecl::Branch> {
+        consume("if");
+        IfDecl conditional;
+        const auto parse_body = [&]() -> std::optional<IfDecl::Branch> {
             if (!expect("{"))
                 return std::nullopt;
             SourceFile fragment;
@@ -347,11 +347,11 @@ private:
                     if (!import)
                         return std::nullopt;
                     fragment.imports.push_back(std::move(*import));
-                } else if (at("compile_if")) {
-                    auto nested = parse_compile_if_decl();
+                } else if (at("if")) {
+                    auto nested = parse_if_decl();
                     if (!nested)
                         return std::nullopt;
-                    fragment.compile_ifs.push_back(std::move(*nested));
+                    fragment.conditional_declarations.push_back(std::move(*nested));
                 } else if (at("compile_error")) {
                     auto call = parse_top_level_compile_error();
                     if (!call)
@@ -363,12 +363,12 @@ private:
             }
             if (!expect("}"))
                 return std::nullopt;
-            CompileIfDecl::Branch branch;
+            IfDecl::Branch branch;
             branch.imports = std::move(fragment.imports);
             branch.declarations = std::move(fragment.declarations);
             branch.tests = std::move(fragment.tests);
             branch.instances = std::move(fragment.instances);
-            branch.compile_ifs = std::move(fragment.compile_ifs);
+            branch.conditional_declarations = std::move(fragment.conditional_declarations);
             branch.compile_errors = std::move(fragment.compile_errors);
             return branch;
         };
@@ -1606,8 +1606,6 @@ private:
 
     std::optional<StmtPtr> parse_statement()
     {
-        if (at("compile_if"))
-            return parse_if_statement(true);
         if (at("...")) {
             const auto start = current();
             consume("...");
@@ -1786,14 +1784,14 @@ private:
         return lookahead(1).lexeme == lexeme;
     }
 
-    std::optional<StmtPtr> parse_if_statement(bool compile_time = false)
+    std::optional<StmtPtr> parse_if_statement()
     {
         const auto start = current();
-        expect(compile_time && at("compile_if") ? "compile_if" : "if");
+        expect("if");
         auto statement = std::make_shared<Stmt>();
-        statement->kind = compile_time ? Stmt::Kind::CompileIf : Stmt::Kind::If;
+        statement->kind = Stmt::Kind::If;
         statement->expression = parse_condition_expression();
-        const bool has_pattern = !compile_time && consume("case");
+        const bool has_pattern = consume("case");
         if (has_pattern) {
             statement->pattern = parse_enum_pattern();
         }
@@ -1804,7 +1802,7 @@ private:
         statement->body = std::move(*body);
         if (consume("else")) {
             if (at("if")) {
-                auto nested = parse_if_statement(compile_time);
+                auto nested = parse_if_statement();
                 if (!nested.has_value()) {
                     return std::nullopt;
                 }

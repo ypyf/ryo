@@ -176,33 +176,70 @@ because the operand is unevaluated.
 
 ## Conditional compilation
 
-`compile_if` selects a branch using a compile-time `bool` constant. Conditions
-may use ordinary constants, generic constants, and compilation environment
-constants. Runtime parameters and runtime variable reads are invalid, including
-mutable execution-frame variables inside a generic constant body. Generic value
-parameter types retain their existing restrictions.
+### General rule for control structures
 
-Conditions are considered in source order until one is true. The corresponding
-branch is selected, or the final `else` branch when all conditions are false.
-With no matching branch and no `else`, the construct contributes nothing.
-Conditions after a selected branch are unevaluated. All branches must parse,
-and only selected branch contents participate in name resolution, type checking,
-constraint generation, effect inference, and lowering.
+Every control structure, including any added in the future, must apply the
+same rule wherever a constant expression determines which code can execute.
 
-At module scope, selected imports and declarations belong to the enclosing
+1. Parse the entire construct. Syntax errors are errors even in discarded code.
+2. Check and evaluate the controlling expressions needed to make the decision,
+   in the order defined by the construct. If the decision depends on generic
+   arguments, defer it until those arguments are concrete.
+3. Discard the parts excluded by that decision before checking their contents.
+   They contribute no imports, name resolution, type constraints, effects,
+   control flow, compile-time diagnostics, or generated code.
+4. Fully check the selected code and every alternative that still depends on
+   runtime values. Apply the same rule recursively within each retained part.
+
+Selecting a block at compile time preserves its scope and the behavior of
+`return`, `break`, and `continue`. Operations in the block may still execute
+at runtime. A nested selection cannot remove an enclosing runtime dependency
+for [compile-time diagnostics](#compile-time-diagnostics).
+
+### Conditional branches
+
+An `if` without a `case` pattern selects a branch at compile time when its
+whole condition is a [constant expression](constants.md#constant-expressions)
+of type `bool`. Literals, ordinary and generic constants, type predicates, and
+compilation environment constants use the same evaluation rules as in generic
+constant bodies. Integer truthiness is invalid.
+
+Evaluate conditions in source order, stopping at the first true condition.
+If all are false, select the final `else` if present. Conditions following
+a compile-time match receive syntax checking only.
+
+At module scope, every reached condition must evaluate to a compile-time
+`bool`. A runtime dependency is an error, including in a reached `else if`.
+Selected imports and declarations belong to the enclosing
 source file and module under the ordinary import and visibility rules. Selected
 imports alone cause module loading. Nested conditional declarations follow the
 same rules. Constants used by a condition must become available independently
 of that condition's own selection. An unresolved or cyclic selection dependency
 is a compilation error.
 
-At local scope, each selected branch introduces a lexical block scope. Selected
-`return`, `break`, and `continue` statements participate in the enclosing
-function and loop control flow. No runtime condition or unselected operation is
-emitted. A condition dependent on function generic arguments is selected during
-frontend specialization. Its selected body is checked with the instance's
-bindings. Generic callers that forward these arguments are specialized through
-the same mechanism.
+In a function, a condition that depends on runtime values must have type
+`bool` and retains ordinary control flow. Both alternatives are checked.
+Each nested `if`, including an `else if`, follows the same rule independently.
+A constant condition can therefore eliminate part of a runtime chain.
+An `if case` in an ordinary function remains a runtime pattern match.
+
+### Loops and switches
+
+A `while` condition follows the same Boolean evaluation rules. A constant
+`false` removes the entire loop. Its body must parse but receives no semantic
+checking. A constant `true` retains a runtime loop, including its ordinary
+`break` and `continue` behavior. Only a reachable `break` targeting that
+loop allows execution to continue after it. A runtime condition retains both
+the test and the loop body.
+
+A `switch` with a constant scrutinee selects a single case at compile time.
+Integer and Boolean case expressions are evaluated in source order until
+the first match. Enum selection checks the matching variant pattern and
+binds its payload in the selected block. Later labels and all unselected
+bodies receive syntax checking only. The `_` case is a fallback regardless
+of its position. If there is no match or fallback, a scalar switch disappears
+and an enum switch reports a missing case for the selected variant. A
+runtime switch checks all cases.
 
 The syntax is defined in [Syntax](syntax.md). Compilation environment values are
 specified in [Conditional Compilation](conditional-compilation.md).
@@ -347,8 +384,9 @@ those defined in [Constants](constants.md#constant-expressions).
 In generic constant bodies, predicates use
 [selected-branch specialization](generic-constants.md#specialization-and-selected-branches).
 Pattern captures are supported in those bodies' `if` branches.
-Ordinary generic functions retain their existing template validation rules;
-`is` does not by itself exempt an unselected function branch from checking.
+In ordinary functions, a predicate used as an `if` condition follows
+[conditional compilation](#conditional-compilation), including selection
+after substitution of generic arguments.
 A predicate produces a Boolean value; it does not introduce type-valued
 constants or conditional type aliases.
 
@@ -691,15 +729,16 @@ In `switch` and `if case`, a payload pattern `_` matches the selected variant
 without introducing a name or copying its payload into a local binding. The
 scrutinee remains usable after the match.
 
-A `switch` over an enum uses enum patterns and must cover each variant exactly
-once unless it has a `_` case. A `switch` over an integer or Boolean value uses
-constant-expression cases convertible to the scrutinee type. Case values must
-be unique after conversion and generic substitution. `_` is an optional default
-case and may occur once. It handles the value only when no explicit case
-matches, regardless of its position. The scrutinee is evaluated once and cases
-do not fall through. Without a default, a scalar switch with no matching case
-executes no case body. In a generic constant body, the same case forms select
-the body evaluated at compile time.
+A runtime `switch` over an enum uses enum patterns and must cover each variant
+exactly once unless it has a `_` case. A `switch` over an integer or Boolean
+value uses constant-expression cases convertible to the scrutinee type.
+Runtime case values must be unique after conversion and generic substitution.
+`_` is an optional default case and may occur once. It handles the value only
+when no explicit case matches, regardless of its position. The scrutinee is
+evaluated once and cases do not fall through. Without a default, a scalar
+switch with no matching case executes no case body. [Conditional compilation](#conditional-compilation)
+defines selection for constant scrutinees in functions and generic constants.
+
 Type-dependent selection uses `if` with `is`; a type is not a `switch`
 scrutinee.
 
@@ -1297,6 +1336,9 @@ the type obligations in the preceding table.
 ### Constraint validation
 
 The following template validation rules apply to ordinary generic declarations.
+For [conditional compilation](#conditional-compilation), only the selected
+branch contributes constraints. If selection depends on generic arguments,
+the branch is checked when those arguments become concrete.
 Generic constants instead use [selected-branch specialization](generic-constants.md#specialization-and-selected-branches).
 
 A generic declaration is valid as a template when its body is well-typed under
@@ -1569,13 +1611,19 @@ system and fails that evaluation. The message must evaluate to a string or a
 `[N]u8` constant. Discarded generic-constant branches and uninstantiated applications
 do not emit diagnostics. Evaluation notes identify the enclosing constant calls.
 
-At the top level, a `compile_error` call is evaluated during semantic checking.
-Calls in unselected top-level `compile_if` branches are discarded with those
-branches and do not report diagnostics.
+At module scope and in a function branch selected at compile time, the
+compiler evaluates `compile_error` during semantic checking. For example,
+`if true { compile_error("unsupported"); }` reports `unsupported`.
+An unselected branch never triggers the call.
 
-The call requires a constant-evaluation context. A function's `const` parameters
-do not make its ordinary statements execute at compile time; use a generic
-constant to validate them. This operation has no runtime implementation.
+A runtime call to `compile_error` is invalid. This includes ordinary function
+statements, either arm of a runtime `if`, runtime short-circuit operands,
+deferred calls, catch clauses, and the bodies of runtime loops and switches.
+For example, `flag && compile_error("invalid")` is rejected when `flag` is
+a runtime value. A nested constant condition can discard the call but cannot
+remove an enclosing runtime dependency. A function's `const` parameters can
+determine branch selection without making its entire body a constant evaluation.
+The operation has no runtime representation.
 
 ```ryo
 const checked(N: usize): usize = {

@@ -385,6 +385,8 @@ HIRTypeTable TypeChecker::checked_types(SourceBindings &symbols)
         for (auto &v : facts.constant_expressions | values)
             if (v)
                 v = constant(*v);
+        for (auto &[pattern, payload] : facts.selected_payloads | values)
+            payload = constant(payload);
         for (auto &v : facts.switch_case_values | values)
             v = constant(v);
         for (auto &args : facts.expression_generic_arguments | values)
@@ -447,6 +449,7 @@ HIRTypeTable TypeChecker::checked_types(SourceBindings &symbols)
         dispatch.result = type(dispatch.result);
         arguments(dispatch.arguments);
         arguments(dispatch.call_arguments);
+        arguments(dispatch.operation_arguments);
         parameters(dispatch.generic_parameters);
         constraints(dispatch.constraints);
         expressions(dispatch.body, expressions);
@@ -461,12 +464,10 @@ HIRTypeTable TypeChecker::checked_types(SourceBindings &symbols)
             v = constant(v);
         for (auto &pack : instance.bindings.packs | values)
             arguments(pack);
-        VariadicEffects effects;
-        for (auto effect : instance.variadic_effects) {
+        for (auto &effect : instance.operation_uses) {
             effect.effect = type(effect.effect);
-            effects.insert(std::move(effect));
+            arguments(effect.arguments);
         }
-        instance.variadic_effects = std::move(effects);
         parameters(instance.parameters);
         constraints(instance.constraints);
         expressions(instance.body, expressions);
@@ -478,7 +479,7 @@ HIRTypeTable TypeChecker::checked_types(SourceBindings &symbols)
 }
 
 CompileConditionResult TypeChecker::select_compile_conditions(
-    const std::vector<std::pair<std::size_t, const CompileIfDecl *>> &conditions)
+    const std::vector<std::pair<std::size_t, const IfDecl *>> &conditions)
 {
     type_table_.constant_application
         = [this](HIRTypeTable &, const ConstantExpression &application) {
@@ -497,8 +498,19 @@ CompileConditionResult TypeChecker::select_compile_conditions(
         current_file_ = file;
         std::optional<std::size_t> selected = conditional->branches.size();
         for (std::size_t branch = 0; branch < conditional->branches.size(); ++branch) {
-            const auto condition
-                = check_compile_condition(*conditional->branches[branch].condition);
+            const auto &expression = *conditional->branches[branch].condition;
+            const auto checkpoint = diagnostics_.checkpoint();
+            auto value = resolve_constant_syntax(expression, file, current_parameters());
+            if (value)
+                value = TypeSubstitution(type_table_).constant(*value);
+            std::optional<bool> condition;
+            if (!diagnostics_.changed_since(checkpoint)) {
+                if (value && !value->dependent())
+                    condition = evaluate_condition(*value, expression.span, "if");
+                else
+                    report(file, "module-level if condition must be a compile-time bool constant",
+                        expression.span);
+            }
             if (!condition) {
                 selected.reset();
                 break;
@@ -516,32 +528,17 @@ CompileConditionResult TypeChecker::select_compile_conditions(
     return result;
 }
 
-std::optional<bool> TypeChecker::check_compile_condition(const Expr &expression)
+std::optional<bool> TypeChecker::evaluate_condition(
+    const ConstantExpression &value, SourceSpan span, std::string_view keyword)
 {
-    const auto count = diagnostics_.size();
-    auto value = check_const_binding(expression, std::nullopt, current_file_, current_parameters());
-    if (value)
-        *value = TypeSubstitution(type_table_, effect_arguments_).constant(*value);
-    if (diagnostics_.size() != count)
-        return std::nullopt;
-    if (value && constant_primitive(constant_type(*value)) != bool_type_) {
-        report(current_file_, "compile_if condition must have type bool", expression.span);
+    if (constant_primitive(constant_type(value)) != bool_type_) {
+        report(current_file_, std::format("{} condition must have type bool", keyword), span);
         return std::nullopt;
     }
-    if (value && value->dependent() && current_function_ && !active_generic_parameters_.empty()) {
-        conditional_functions_.insert(current_function_);
-        facts_.deferred_functions.insert(current_function_);
-        return std::nullopt;
-    }
-    if (value) {
-        const auto scalar = evaluate(*value);
-        if (scalar && std::holds_alternative<bool>(*scalar)
-            && constant_primitive(constant_type(*value)) == bool_type_)
-            return std::get<bool>(*scalar);
-    }
-    if (diagnostics_.size() == count)
-        report(current_file_, "compile_if condition must be a compile-time boolean constant",
-            expression.span);
+    if (const auto scalar = evaluate(value))
+        if (const auto *condition = std::get_if<bool>(&*scalar))
+            return *condition;
+    report(current_file_, "constant expression is invalid", span);
     return std::nullopt;
 }
 
@@ -785,7 +782,8 @@ HIRType TypeChecker::builtin_type(const TypeDecl *declaration, std::string name)
 }
 
 std::optional<ConstantExpression> TypeChecker::resolve_constant_syntax(const Expr &expression,
-    std::size_t file, const std::unordered_map<std::string, SymbolId> &parameters, bool type_query)
+    std::size_t file, const std::unordered_map<std::string, SymbolId> &parameters,
+    ConstantContext context)
 {
     if (constant_depth_ && !charge_constant_work(1, expression.span))
         return std::nullopt;
@@ -795,7 +793,7 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_syntax(const Exp
         const auto &callee = *expression.children.front();
         if (callee.reference().kind == Expr::Kind::Name
             && callee.reference().value == "compile_error") {
-            if (type_query)
+            if (context == ConstantContext::Required)
                 execute_compile_error(expression, file, parameters);
             return std::nullopt;
         }
@@ -820,10 +818,10 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_syntax(const Exp
         }
     }
     if (expression.kind == Expr::Kind::Unary || expression.kind == Expr::Kind::Binary)
-        return resolve_constant_operator_syntax(expression, file, parameters, type_query);
+        return resolve_constant_operator_syntax(expression, file, parameters, context);
     if (expression.kind == Expr::Kind::Slice)
         return resolve_constant_slice_syntax(expression, file, parameters);
-    return resolve_constant_value_syntax(expression, file, parameters, type_query);
+    return resolve_constant_value_syntax(expression, file, parameters, context);
 }
 
 static std::shared_ptr<const ConstantExpression> alignment_expression(
@@ -870,7 +868,8 @@ std::optional<std::uint64_t> TypeChecker::alignment_value(const ExprPtr &express
 }
 
 std::optional<ConstantExpression> TypeChecker::resolve_constant_value_syntax(const Expr &expression,
-    std::size_t file, const std::unordered_map<std::string, SymbolId> &parameters, bool type_query)
+    std::size_t file, const std::unordered_map<std::string, SymbolId> &parameters,
+    ConstantContext context)
 {
     if (executing_constant_ && expression.kind == Expr::Kind::Name) {
         for (std::size_t i = scopes_.size(); i > 0; --i) {
@@ -898,7 +897,7 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_value_syntax(con
         if (const auto capture = pending_type_captures_.find(expression.value);
             capture != pending_type_captures_.end() && !capture->second.is_type())
             return capture->second.constant();
-    if (type_query && !check_member_reference(expression, file))
+    if (context != ConstantContext::Ordinary && !check_member_reference(expression, file))
         return std::nullopt;
     if (expression.kind == Expr::Kind::Floating && expression.float_value)
         return ConstantExpression::float_value(*expression.float_value);
@@ -908,7 +907,7 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_value_syntax(con
         return ConstantExpression::boolean_value(expression.value == "true");
     if (expression.kind == Expr::Kind::String && !expression.c_string)
         return ConstantExpression::string_value(expression.value);
-    if (type_query && expression.kind == Expr::Kind::TupleLiteral) {
+    if (context == ConstantContext::Required && expression.kind == Expr::Kind::TupleLiteral) {
         tuple_arities_.insert(expression.children.size());
         HIRType tuple;
         tuple.kind = HIRType::Kind::Tuple;
@@ -918,7 +917,7 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_value_syntax(con
         std::vector<ConstantExpression> values;
         for (std::size_t i = 0; i < expression.children.size(); ++i) {
             auto value
-                = resolve_constant_syntax(*expression.children[i], file, parameters, type_query);
+                = resolve_constant_syntax(*expression.children[i], file, parameters, context);
             if (!value)
                 return std::nullopt;
             if (tuple.arguments.size() < expression.children.size())
@@ -927,7 +926,7 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_value_syntax(con
         }
         return ConstantExpression::aggregate_value(type_table_.intern(tuple), std::move(values));
     }
-    if (type_query && expression.kind == Expr::Kind::StructLiteral) {
+    if (context == ConstantContext::Required && expression.kind == Expr::Kind::StructLiteral) {
         TypeExpr type_syntax;
         type_syntax.kind = TypeExpr::Kind::Named;
         type_syntax.name = expression.value;
@@ -1000,7 +999,8 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_value_syntax(con
         }
         return ConstantExpression::aggregate_value(type, std::move(values), expression.names);
     }
-    if (type_query && expression.kind == Expr::Kind::ArrayLiteral && expression.type_expression) {
+    if (context == ConstantContext::Required && expression.kind == Expr::Kind::ArrayLiteral
+        && expression.type_expression) {
         auto type = resolve_type_syntax(*expression.type_expression, file, parameters);
         if (type.kind == HIRType::Kind::Array && !type.array_length) {
             type.array_length = ConstantExpression::integer_value(
@@ -1067,18 +1067,29 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_value_syntax(con
     if (expression.kind == Expr::Kind::Name || expression.kind == Expr::Kind::Selector) {
         if (const auto variant = enum_variant(expression); variant && variant->variant
             && !variant->variant->payload
-            && (type_query || variant->enum_declaration->underlying.has_value())) {
+            && (context != ConstantContext::Ordinary
+                || variant->enum_declaration->underlying.has_value())) {
             const auto type = enum_instance(expression, *variant);
             return ConstantExpression::aggregate_value(type, { }, { }, variant->variant->name);
         }
     }
-    if (type_query && expression.kind == Expr::Kind::Call && expression.children.size() == 2) {
+    if (context != ConstantContext::Ordinary && expression.kind == Expr::Kind::Call
+        && expression.children.size() == 2) {
         if (const auto variant = enum_variant(*expression.children.front());
             variant && variant->variant && variant->variant->payload) {
-            auto payload = resolve_constant_syntax(*expression.children[1], file, parameters);
+            auto payload
+                = resolve_constant_syntax(*expression.children[1], file, parameters, context);
             if (!payload)
                 return std::nullopt;
-            const auto enum_type = enum_instance(*expression.children.front(), *variant);
+            TypeId enum_type;
+            if (context == ConstantContext::Condition) {
+                // Let the ordinary constructor constraints infer omitted owner arguments.
+                const auto inferred = infer_expression(expression);
+                if (!inferred)
+                    return std::nullopt;
+                enum_type = type_table_.intern(*inferred);
+            } else
+                enum_type = enum_instance(*expression.children.front(), *variant);
             const auto payload_type
                 = TypeSubstitution(type_table_, symbols_.parameters.at(variant->enum_declaration),
                     type_table_.records[enum_type].arguments)
@@ -1090,7 +1101,7 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_value_syntax(con
                     expression.children[1]->span);
                 return std::nullopt;
             }
-            if (constant_depth_)
+            if (constant_depth_ || (context == ConstantContext::Condition && !payload->dependent()))
                 payload = convert_constant_value(
                     std::move(*payload), payload_type, expression.children[1]->span);
             else
@@ -1156,7 +1167,20 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_value_syntax(con
         return TypeSubstitution(type_table_, effect_arguments_).constant(result);
     }
     if (expression.kind == Expr::Kind::Selector && expression.value == "len"
-        && expression.children.size() == 1 && type_query) {
+        && expression.children.size() == 1) {
+        // Ordinary array length reads must preserve evaluation of the base.
+        // Only a binding or a field path can be queried here without dropping
+        // runtime operations such as a function call or a checked index.
+        const auto &operand = *expression.children.front();
+        if (context == ConstantContext::Ordinary)
+            return std::nullopt;
+        if (context == ConstantContext::Condition) {
+            const auto *root = &operand;
+            while (root->kind == Expr::Kind::Selector && root->children.size() == 1)
+                root = root->children.front().get();
+            if (root->kind != Expr::Kind::Name)
+                return std::nullopt;
+        }
         if (binding_syntax_) {
             auto value = std::make_shared<ConstantExpression>();
             value->kind = ConstantExpression::Kind::Invalid;
@@ -1173,7 +1197,7 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_value_syntax(con
         auto saved_arguments = std::move(solved_call_arguments_);
         auto saved_method_arguments = std::move(solved_method_arguments_);
         ++constant_context_depth_;
-        auto base = infer_expression(*expression.children.front());
+        auto base = infer_expression(operand);
         --constant_context_depth_;
         expression_depth_ = saved_depth;
         solved_expression_types_ = std::move(saved_types);
@@ -1193,8 +1217,9 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_value_syntax(con
         return std::nullopt;
     }
     const auto operand_constant = [&](const Expr &operand) {
-        auto value = type_query ? resolve_constant_syntax(operand, file, parameters)
-                                : expression_constant(operand);
+        auto value = context == ConstantContext::Ordinary
+            ? expression_constant(operand)
+            : resolve_constant_syntax(operand, file, parameters, context);
         if (value && constant_depth_)
             value = TypeSubstitution(type_table_, effect_arguments_).constant(*value);
         return value;
@@ -1277,11 +1302,12 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_value_syntax(con
 
 std::optional<ConstantExpression> TypeChecker::resolve_constant_operator_syntax(
     const Expr &expression, std::size_t file,
-    const std::unordered_map<std::string, SymbolId> &parameters, bool type_query)
+    const std::unordered_map<std::string, SymbolId> &parameters, ConstantContext context)
 {
     const auto operand_constant = [&](const Expr &operand) {
-        auto value = type_query ? resolve_constant_syntax(operand, file, parameters)
-                                : expression_constant(operand);
+        auto value = context == ConstantContext::Ordinary
+            ? expression_constant(operand)
+            : resolve_constant_syntax(operand, file, parameters, context);
         if (value && constant_depth_)
             value = TypeSubstitution(type_table_, effect_arguments_).constant(*value);
         return value;
@@ -4899,7 +4925,7 @@ void TypeChecker::validate_function_bodies()
             inferred.uses.clear();
             if (!function->uses)
                 inferred.uses = direct_effects_[function].uses;
-            inferred_variadic_effects_[function] = direct_variadic_effects_[function];
+            inferred_operation_uses_[function] = direct_operation_uses_[function];
         }
     };
 
@@ -4912,14 +4938,14 @@ void TypeChecker::validate_function_bodies()
     const auto baseline_local_value_expressions = local_value_expressions_;
     const auto baseline_checked_generic_arguments = checked_generic_arguments_;
     inferred_effects_.clear();
-    inferred_variadic_effects_.clear();
+    inferred_operation_uses_.clear();
     effect_dependencies_.clear();
     signature_facts_ = &baseline_facts;
 
     constexpr std::size_t maximum_inference_passes = 128;
     for (std::size_t pass = 0; pass < maximum_inference_passes; ++pass) {
         const auto previous_effects = inferred_effects_;
-        const auto previous_variadic_rows = inferred_variadic_effects_;
+        const auto previous_operation_rows = inferred_operation_uses_;
         const auto clear_selections = [](CheckedExpressions &facts) {
             for (auto &[expression, scope] : facts.handler_selections) {
                 static_cast<void>(expression);
@@ -4939,7 +4965,7 @@ void TypeChecker::validate_function_bodies()
         local_value_expressions_ = baseline_local_value_expressions;
         checked_generic_arguments_ = baseline_checked_generic_arguments;
         direct_effects_.clear();
-        direct_variadic_effects_.clear();
+        direct_operation_uses_.clear();
         handler_checks_.clear();
         generic_call_edges_.clear();
         solved_expression_types_.clear();
@@ -4949,9 +4975,9 @@ void TypeChecker::validate_function_bodies()
         const auto conditional_count = conditional_functions_.size();
         const auto instance_count = function_instances_.size();
         std::vector<InferredEffectBounds> previous_instance_effects;
-        std::vector<VariadicEffects> previous_variadic_effects;
+        std::vector<EffectOperationUses> previous_operation_uses;
         for (const auto &instance : function_instances_) {
-            previous_variadic_effects.push_back(instance.variadic_effects);
+            previous_operation_uses.push_back(instance.operation_uses);
             const auto found
                 = instance.body.inferred_function_effect_bounds.find(instance.function);
             previous_instance_effects.push_back(
@@ -4990,14 +5016,13 @@ void TypeChecker::validate_function_bodies()
         }
         bool stable_instances = instance_count == function_instances_.size();
         for (std::size_t i = 0; i < previous_instance_effects.size(); ++i)
-            stable_instances
-                &= previous_variadic_effects[i] == function_instances_[i].variadic_effects
+            stable_instances &= previous_operation_uses[i] == function_instances_[i].operation_uses
                 && previous_instance_effects[i]
                     == function_instances_[i]
                            .body.inferred_function_effect_bounds[function_instances_[i].function];
-        const bool stable_variadic_effects = direct_variadic_effects_ == previous_variadic_rows;
-        inferred_variadic_effects_ = direct_variadic_effects_;
-        if (next_effects == previous_effects && stable_instances && stable_variadic_effects
+        const bool stable_operation_uses = direct_operation_uses_ == previous_operation_rows;
+        inferred_operation_uses_ = direct_operation_uses_;
+        if (next_effects == previous_effects && stable_instances && stable_operation_uses
             && conditional_count == conditional_functions_.size()) {
             inferred_effects_ = std::move(next_effects);
             break;
@@ -5134,6 +5159,7 @@ CheckedExpressions TypeChecker::body_environment(const CheckedExpressions &outer
 void TypeChecker::check_function_instances(const CheckedExpressions &baseline)
 {
     auto ordinary = std::move(facts_);
+    template_facts_ = &ordinary;
     // Checking can append instances, so index the growing queue and avoid references
     // into its storage while check_function may reallocate it.
     std::size_t index = 0;
@@ -5154,13 +5180,13 @@ void TypeChecker::check_function_instances(const CheckedExpressions &baseline)
         // Membership is instance-specific. Keep origins from earlier instances
         // for diagnostics against the declaration's inferred interface bound.
         direct_effects_[function].uses.clear();
-        direct_variadic_effects_.erase(function);
+        direct_operation_uses_.erase(function);
         variadic_arity_ = function_instances_[instance_index].arity;
         check_function(*function, file);
         variadic_arity_.reset();
         auto &instance = function_instances_[instance_index];
-        instance.variadic_effects = direct_variadic_effects_[function];
-        direct_variadic_effects_.erase(function);
+        instance.operation_uses = direct_operation_uses_[function];
+        direct_operation_uses_.erase(function);
         instance.constraints = std::move(constraints_[function]);
         const auto effects = checked_effect_bound(*function, direct_effects_[function], true);
         if (!function->uses.has_value()) {
@@ -5172,6 +5198,7 @@ void TypeChecker::check_function_instances(const CheckedExpressions &baseline)
         instance.body = std::move(facts_);
     }
     effect_arguments_ = { };
+    template_facts_ = nullptr;
     facts_ = std::move(ordinary);
 }
 
@@ -5508,7 +5535,7 @@ void TypeChecker::check_function(const FuncDecl &function, std::size_t file_inde
         for (const auto id : symbols_.parameters.at(&function))
             active_generic_parameters_.push_back(symbols_.generic_parameters.at(id));
     }
-    loop_depth_ = 0;
+    current_loop_ = nullptr;
     scopes_.clear();
     scopes_.emplace_back();
     handler_scopes_.clear();
@@ -5539,8 +5566,18 @@ void TypeChecker::check_block(const std::vector<StmtPtr> &statements, bool creat
     if (create_scope) {
         scopes_.emplace_back();
     }
+    bool reachable = true;
+    const auto *loop = current_loop_;
     for (const auto &statement : statements) {
+        // Continue diagnosing unreachable statements, but do not count a break
+        // after a terminating statement as an exit from an unconditional loop.
         check_statement(*statement);
+        if (loop && facts_.unconditional_loops.contains(loop)) {
+            if (!reachable)
+                facts_.loops_with_break.erase(loop);
+            else if (!facts_.loops_with_break.contains(loop))
+                reachable = statement_can_fall_through(*statement, facts_);
+        }
     }
     if (create_scope) {
         scopes_.pop_back();
@@ -5736,9 +5773,6 @@ void TypeChecker::check_statement(const Stmt &statement)
     active_span_.file_index = current_file_;
     if (statement.pattern && statement.pattern->enum_type.has_value())
         refresh_type_syntax(*statement.pattern->enum_type);
-    for (const auto &clause : statement.cases)
-        if (clause.pattern && clause.pattern->enum_type)
-            refresh_type_syntax(*clause.pattern->enum_type);
     switch (statement.kind) {
     case Stmt::Kind::Declaration: {
         const auto &declaration = *statement.declaration;
@@ -5834,7 +5868,10 @@ void TypeChecker::check_statement(const Stmt &statement)
         break;
     case Stmt::Kind::Defer: {
         const auto &call = *statement.expression;
-        if (!infer_expression(call))
+        const auto outer = std::exchange(branch_context_, BranchContext::Runtime);
+        const auto type = infer_expression(call);
+        branch_context_ = outer;
+        if (!type)
             break;
         const auto resolved = facts_.resolved_expressions.find(
             call.children.empty() ? &call : &call.children.front()->reference());
@@ -5854,28 +5891,9 @@ void TypeChecker::check_statement(const Stmt &statement)
     case Stmt::Kind::Expression:
         infer_expression(*statement.expression);
         break;
-    case Stmt::Kind::CompileIf: {
-        const auto condition = check_compile_condition(*statement.expression);
-        if (condition) {
-            facts_.compile_if_selections[&statement] = *condition;
-            check_block(*condition ? statement.body : statement.else_body, true);
-        }
-        break;
-    }
     case Stmt::Kind::If:
-        if (statement.pattern.has_value()) {
-            check_if_case(statement);
-        } else {
-            check_condition(*statement.expression);
-            check_block(statement.body, true);
-        }
-        check_block(statement.else_body, true);
-        break;
     case Stmt::Kind::While:
-        check_condition(*statement.expression);
-        ++loop_depth_;
-        check_block(statement.body, true);
-        --loop_depth_;
+        check_conditional_statement(statement);
         break;
     case Stmt::Kind::CompileTimeExpansion: {
         std::vector<TypeId> elements;
@@ -5923,10 +5941,12 @@ void TypeChecker::check_statement(const Stmt &statement)
                     report(current_file_, "duplicate local name `" + name + "`", statement.span);
             };
             bind(statement.expansion_item, item_type_id);
-            ++loop_depth_;
+            const auto *outer_loop = std::exchange(current_loop_, &statement);
             check_block(statement.body, true);
-            --loop_depth_;
+            current_loop_ = outer_loop;
             scopes_.pop_back();
+            outer_facts.deferred_functions.insert(
+                facts_.deferred_functions.begin(), facts_.deferred_functions.end());
             iterations.push_back(
                 { item_type_id, std::make_shared<CheckedExpressions>(std::move(facts_)) });
         }
@@ -5945,9 +5965,10 @@ void TypeChecker::check_statement(const Stmt &statement)
         break;
     case Stmt::Kind::Break:
     case Stmt::Kind::Continue:
-        if (loop_depth_ == 0) {
+        if (!current_loop_)
             report(current_file_, "loop control statement is outside a loop");
-        }
+        else if (statement.kind == Stmt::Kind::Break)
+            facts_.loops_with_break.insert(current_loop_);
         break;
     case Stmt::Kind::Return:
         check_return(statement);
@@ -5971,17 +5992,14 @@ void TypeChecker::check_statement(const Stmt &statement)
 [[nodiscard]] bool TypeChecker::statement_can_fall_through(
     const Stmt &statement, const CheckedExpressions &facts) const
 {
+    if (const auto selected = facts.selected_branches.find(&statement);
+        selected != facts.selected_branches.end())
+        return !selected->second || block_can_fall_through(*selected->second, facts);
     switch (statement.kind) {
     case Stmt::Kind::Return:
     case Stmt::Kind::Break:
     case Stmt::Kind::Continue:
         return false;
-    case Stmt::Kind::CompileIf: {
-        const auto selected = facts.compile_if_selections.find(&statement);
-        return selected == facts.compile_if_selections.end()
-            || block_can_fall_through(
-                selected->second ? statement.body : statement.else_body, facts);
-    }
     case Stmt::Kind::If:
         return statement.else_body.empty() || block_can_fall_through(statement.body, facts)
             || block_can_fall_through(statement.else_body, facts);
@@ -6058,10 +6076,9 @@ void TypeChecker::check_statement(const Stmt &statement)
                     falls_through = statement_can_fall_through(*node, checked);
                     continue;
                 }
-                if (node->kind == Stmt::Kind::CompileIf) {
-                    if (const auto selection = checked.compile_if_selections.find(node.get());
-                        selection != checked.compile_if_selections.end()
-                        && self(selection->second ? node->body : node->else_body, checked, self))
+                if (const auto selection = checked.selected_branches.find(node.get());
+                    selection != checked.selected_branches.end()) {
+                    if (selection->second && self(*selection->second, checked, self))
                         return true;
                     falls_through = statement_can_fall_through(*node, checked);
                     continue;
@@ -6090,6 +6107,9 @@ void TypeChecker::check_statement(const Stmt &statement)
         return falls_through;
     }
     case Stmt::Kind::While:
+        if (facts.unconditional_loops.contains(&statement))
+            return facts.loops_with_break.contains(&statement);
+        [[fallthrough]];
     case Stmt::Kind::Assignment:
     case Stmt::Kind::Expression:
         if (statement.expression != nullptr) {
@@ -6164,6 +6184,77 @@ void TypeChecker::check_condition(const Expr &expression)
         report_type_mismatch(current_file_, "condition", builtin_type(bool_type_, bool_type_->name),
             *type, expression.span);
     }
+}
+
+std::optional<ConstantExpression> TypeChecker::control_constant(const Expr &expression)
+{
+    auto value = resolve_constant_syntax(
+        expression, current_file_, current_parameters(), ConstantContext::Condition);
+    if (value)
+        *value = TypeSubstitution(type_table_, effect_arguments_).constant(*value);
+    return value;
+}
+
+void TypeChecker::check_selected_block(const Stmt &statement, const std::vector<StmtPtr> *body)
+{
+    facts_.selected_branches.emplace(&statement, body);
+    if (!body)
+        return;
+    const auto outer = branch_context_;
+    if (outer != BranchContext::Runtime)
+        branch_context_ = BranchContext::Selected;
+    scopes_.emplace_back();
+    if (const auto payload = facts_.selected_payloads.find(&statement);
+        payload != facts_.selected_payloads.end()) {
+        const auto *pattern = payload->second.first;
+        add_local(
+            *pattern->binding, type_table_.records[facts_.resolved_pattern_payloads.at(pattern)]);
+    }
+    check_block(*body, false);
+    scopes_.pop_back();
+    branch_context_ = outer;
+}
+
+void TypeChecker::check_conditional_statement(const Stmt &statement)
+{
+    const auto &expression = *statement.expression;
+    const auto checkpoint = diagnostics_.checkpoint();
+    const auto value = statement.pattern ? std::nullopt : control_constant(expression);
+    if (diagnostics_.changed_since(checkpoint))
+        return;
+    const bool loop = statement.kind == Stmt::Kind::While;
+    if (value) {
+        if (value->dependent() && !active_generic_parameters_.empty() && value->is_boolean()) {
+            defer_current_function();
+            return;
+        }
+        const auto selected = evaluate_condition(*value, expression.span, loop ? "while" : "if");
+        if (!selected)
+            return;
+        if (!loop || !*selected) {
+            check_selected_block(statement,
+                *selected                         ? &statement.body
+                    : statement.else_body.empty() ? nullptr
+                                                  : &statement.else_body);
+            return;
+        }
+        facts_.unconditional_loops.insert(&statement);
+    }
+    const auto outer = std::exchange(branch_context_, BranchContext::Runtime);
+    if (statement.pattern)
+        check_if_case(statement);
+    else {
+        if (!value)
+            check_condition(expression);
+        const auto *outer_loop = current_loop_;
+        if (loop)
+            current_loop_ = &statement;
+        check_block(statement.body, true);
+        current_loop_ = outer_loop;
+    }
+    if (!loop)
+        check_block(statement.else_body, true);
+    branch_context_ = outer;
 }
 
 void TypeChecker::check_if_case(const Stmt &statement)
@@ -6290,6 +6381,36 @@ void TypeChecker::check_return(const Stmt &statement)
 
 void TypeChecker::check_switch(const Stmt &statement)
 {
+    const auto checkpoint = diagnostics_.checkpoint();
+    auto value = control_constant(*statement.expression);
+    if (diagnostics_.changed_since(checkpoint))
+        return;
+    if (value) {
+        if (value->dependent() && !active_generic_parameters_.empty()) {
+            defer_current_function();
+            return;
+        }
+        const auto *selected = select_constant_case(statement, *value);
+        if (diagnostics_.changed_since(checkpoint))
+            return;
+        if (!selected || !selected->pattern || !selected->pattern->binding
+            || !facts_.resolved_pattern_payloads.contains(&*selected->pattern)) {
+            check_selected_block(statement, selected ? &selected->body : nullptr);
+            return;
+        }
+        const auto &pattern = *selected->pattern;
+        facts_.selected_payloads.emplace(
+            &statement, std::pair { &pattern, *value->elements.front() });
+        check_selected_block(statement, &selected->body);
+        return;
+    }
+    const auto outer = std::exchange(branch_context_, BranchContext::Runtime);
+    check_runtime_switch(statement);
+    branch_context_ = outer;
+}
+
+void TypeChecker::check_runtime_switch(const Stmt &statement)
+{
     const auto inspected = infer_expression(*statement.expression);
     if (!inspected.has_value()) {
         return;
@@ -6358,6 +6479,8 @@ void TypeChecker::check_switch(const Stmt &statement)
                 clause.value ? clause.value->span : statement.span);
             continue;
         }
+        if (clause.pattern->enum_type)
+            refresh_type_syntax(*clause.pattern->enum_type);
         const auto info
             = check_enum_pattern(*clause.pattern, *inspected, *enum_type, "switch case");
         if (!info.has_value())
@@ -6388,7 +6511,12 @@ std::optional<ConstantExpression> TypeChecker::check_switch_case_value(
         report(current_file_, "value switch requires an integer or bool value", expression.span);
         return std::nullopt;
     }
-    auto value = expression_constant(expression);
+    const auto checkpoint = diagnostics_.checkpoint();
+    auto value = resolve_constant_syntax(expression, current_file_, current_parameters());
+    if (diagnostics_.changed_since(checkpoint))
+        return std::nullopt;
+    if (value)
+        *value = TypeSubstitution(type_table_, effect_arguments_).constant(*value);
     if (!value) {
         report(current_file_, "switch case must be a constant expression", expression.span);
         return std::nullopt;
@@ -6609,8 +6737,10 @@ public:
                             continue;
                         target = *receiver;
                     }
-                    const auto candidates = checker_.method_candidates(
-                        target, method.callee->value, method.explicit_interface);
+                    const auto candidates = method.receiver_form
+                        ? checker_.receiver_methods(target, *method.callee)
+                        : checker_.method_candidates(
+                              target, method.callee->value, method.explicit_interface);
                     if (candidates.size() != 1)
                         continue;
                     method.selection = candidates.front();
@@ -8399,7 +8529,8 @@ std::optional<HIRType> TypeChecker::check_expression(
         auto outer_handlers = std::move(handler_scopes_);
         handler_scopes_.clear();
         auto outer_result = std::exchange(handler_result_type_, type_table_.records[result_type]);
-        auto outer_loop = std::exchange(loop_depth_, 0);
+        auto outer_loop = std::exchange(current_loop_, nullptr);
+        const auto outer_branch = std::exchange(branch_context_, BranchContext::Ordinary);
         auto outer_inference = std::exchange(inferring_handler_result_, false);
         const auto outer_depth = std::exchange(expression_depth_, 0);
         auto outer_types = std::move(solved_expression_types_);
@@ -8434,7 +8565,8 @@ std::optional<HIRType> TypeChecker::check_expression(
         solved_call_arguments_ = std::move(outer_calls);
         solved_method_arguments_ = std::move(outer_methods);
         inferring_handler_result_ = outer_inference;
-        loop_depth_ = outer_loop;
+        current_loop_ = outer_loop;
+        branch_context_ = outer_branch;
         handler_result_type_ = outer_result;
         active_closures_.pop_back();
         handler_scopes_ = std::move(outer_handlers);
@@ -8519,6 +8651,9 @@ std::optional<HIRType> TypeChecker::check_handler_body(
     solved_method_arguments_ = std::move(previous_methods);
     if (diagnostics_.changed_since(checkpoint))
         return std::nullopt;
+    if (current_function_ && current_function_->is_control
+        && facts_.deferred_functions.contains(current_function_))
+        return never_type();
     auto result = block_can_fall_through(body, facts_) ? unit_type() : never_type();
     if (result.kind != HIRType::Kind::Never && !body.empty()
         && body.back()->kind == Stmt::Kind::Expression) {
@@ -8533,9 +8668,9 @@ std::optional<HIRType> TypeChecker::check_handler_body(
 
 std::tuple<CheckedEffectDispatch, std::vector<HIRType>, bool> TypeChecker::check_control(
     const HandlerSelection &selection, const InterfaceMethod &operation, const FunctionRef &member,
-    const HIRType *result_type, const CheckedExpressions *previous,
-    std::optional<std::size_t> arity)
+    const HIRType *result_type, const CheckedExpressions *previous, const EffectOperationUse &use)
 {
+    const auto arity = use.arity;
     const auto saved_arity = std::exchange(variadic_arity_, arity);
     const auto &function = *member.declaration;
     auto saved_facts = std::move(facts_);
@@ -8557,10 +8692,11 @@ std::tuple<CheckedEffectDispatch, std::vector<HIRType>, bool> TypeChecker::check
     auto saved_bindings = std::move(effect_arguments_);
     auto saved_parameters = std::exchange(active_generic_parameters_, selection.owner->parameters);
     auto saved_predicates = std::move(constraints_[&function]);
-    const auto saved_loop_depth = loop_depth_;
+    const auto saved_loop = current_loop_;
+    const auto saved_branch = std::exchange(branch_context_, BranchContext::Ordinary);
     const auto saved_diagnostics = diagnostics_.size();
     auto saved_effects = std::move(direct_effects_[&function]);
-    auto saved_variadic_effects = std::move(direct_variadic_effects_[&function]);
+    auto saved_operation_uses = std::move(direct_operation_uses_[&function]);
     const auto &implementation = effect_implementations_[selection.implementation];
     effect_arguments_ = GenericBindings { };
     for (std::size_t i = 0; i < selection.arguments.size(); ++i)
@@ -8572,6 +8708,12 @@ std::tuple<CheckedEffectDispatch, std::vector<HIRType>, bool> TypeChecker::check
     std::size_t operation_parameter_count = 0;
     for (std::size_t i = 0; i < operation_ids.size(); ++i) {
         const auto member_id = member_ids[member_offset + i];
+        if (!use.arguments.empty()) {
+            effect_arguments_.bind(member_id, use.arguments[i]);
+            effect_arguments_.bind(operation_ids[i], use.arguments[i]);
+            operation_generic_arguments.push_back(use.arguments[i]);
+            continue;
+        }
         const auto &parameter = symbols_.generic_parameters.at(member_id);
         if (parameter.variadic) {
             assert(arity);
@@ -8640,7 +8782,7 @@ std::tuple<CheckedEffectDispatch, std::vector<HIRType>, bool> TypeChecker::check
     inferring_handler_result_ = !result_type;
     handler_result_undetermined_ = false;
     handler_result_candidates_.clear();
-    loop_depth_ = 0;
+    current_loop_ = nullptr;
     disabled_handlers_.emplace_back(
         selection.owner->checked.get(), type_table_.intern(selection.effect));
     const auto body_result = check_handler_body(function.body, result_type);
@@ -8655,13 +8797,13 @@ std::tuple<CheckedEffectDispatch, std::vector<HIRType>, bool> TypeChecker::check
     auto candidates = std::move(handler_result_candidates_);
     const bool undetermined = handler_result_undetermined_;
     auto outward_effects = std::move(direct_effects_[&function]);
-    auto outward_variadic_effects = std::move(direct_variadic_effects_[&function]);
+    auto outward_operation_uses = std::move(direct_operation_uses_[&function]);
     const auto exposed_effects
         = checked_effect_bound(function, outward_effects, result_type != nullptr);
     direct_effects_[&function] = std::move(saved_effects);
-    direct_variadic_effects_[&function] = std::move(saved_variadic_effects);
-    if (direct_variadic_effects_[&function].empty())
-        direct_variadic_effects_.erase(&function);
+    direct_operation_uses_[&function] = std::move(saved_operation_uses);
+    if (direct_operation_uses_[&function].empty())
+        direct_operation_uses_.erase(&function);
     CheckedEffectDispatch dispatch;
     dispatch.function = &function;
     dispatch.file = member.file_index;
@@ -8685,15 +8827,16 @@ std::tuple<CheckedEffectDispatch, std::vector<HIRType>, bool> TypeChecker::check
     handler_result_undetermined_ = saved_undetermined;
     handler_result_candidates_ = std::move(saved_candidates);
     effect_arguments_ = std::move(saved_bindings);
-    loop_depth_ = saved_loop_depth;
+    current_loop_ = saved_loop;
+    branch_context_ = saved_branch;
     if (result_type) {
         disabled_handlers_.emplace_back(
             selection.owner->checked.get(), type_table_.intern(selection.effect));
         for (const auto &effect : exposed_effects.uses)
             require_effect(effect, selection.owner->expression->handler->span);
         TypeSubstitution identity(type_table_, GenericBindings { });
-        require_variadic_effects(
-            outward_variadic_effects, identity, selection.owner->expression->handler->span);
+        require_operation_uses(
+            outward_operation_uses, identity, selection.owner->expression->handler->span);
         disabled_handlers_.pop_back();
     } else {
         diagnostics_.rollback(saved_diagnostics);
@@ -8778,9 +8921,9 @@ std::optional<HIRType> TypeChecker::infer_handle(const Expr &expression, const H
                 const auto &member = members.at(operation.name);
                 if (!member.declaration->is_control)
                     continue;
-                for (const auto arity : operation_arities(selection, operation)) {
+                for (const auto &use : operation_uses(selection, operation, *member.declaration)) {
                     auto [dispatch, inferred, pending]
-                        = check_control(selection, operation, member, nullptr, nullptr, arity);
+                        = check_control(selection, operation, member, nullptr, nullptr, use);
                     candidates.insert(candidates.end(), inferred.begin(), inferred.end());
                     undetermined |= pending;
                 }
@@ -8903,14 +9046,12 @@ std::optional<HIRType> TypeChecker::infer_catch(const Expr &expression, const HI
     const auto infer_clause_body
         = [&](const CatchClause &clause, const HIRType *expected_result) -> std::optional<HIRType> {
         scopes_.emplace_back();
-        if (!clause.body) {
-            const auto result = clause.value ? infer_expression(*clause.value, expected_result,
-                                                   ExpectedTypeDiagnosticOwner::Caller)
-                                             : std::nullopt;
-            scopes_.pop_back();
-            return result;
-        }
-        const auto result = check_handler_body(*clause.body, expected_result);
+        const auto outer = std::exchange(branch_context_, BranchContext::Runtime);
+        const auto result = clause.body ? check_handler_body(*clause.body, expected_result)
+            : clause.value
+            ? infer_expression(*clause.value, expected_result, ExpectedTypeDiagnosticOwner::Caller)
+            : std::nullopt;
+        branch_context_ = outer;
         scopes_.pop_back();
         return result;
     };
@@ -9210,16 +9351,28 @@ std::optional<HIRType> TypeChecker::infer_catch(const Expr &expression, const HI
     return result;
 }
 
-std::vector<std::optional<std::size_t>> TypeChecker::operation_arities(
-    const HandlerSelection &selection, const InterfaceMethod &operation)
+EffectOperationUses TypeChecker::operation_uses(
+    const HandlerSelection &selection, const InterfaceMethod &operation, const FuncDecl &member)
 {
-    if (operation.parameters.empty() || !operation.parameters.back().variadic)
-        return { std::nullopt };
-    std::vector<std::optional<std::size_t>> result;
+    const bool variadic = !operation.parameters.empty() && operation.parameters.back().variadic;
+    const bool specialized
+        = conditional_functions_.contains(&member) && !symbols_.parameters.at(&operation).empty();
+    if (!variadic && !specialized)
+        return { { } };
+    EffectOperationUses result;
     const auto effect = type_table_.intern(selection.effect);
-    for (const auto &use : selection.owner->variadic_effects)
-        if (use.effect == effect && use.operation == operation.name)
-            result.emplace_back(use.arity);
+    for (auto use : selection.owner->operation_uses) {
+        if (use.effect != effect || use.operation != operation.name)
+            continue;
+        if (!specialized)
+            use.arguments.clear();
+        else if (!concrete_arguments(use.arguments)) {
+            defer_current_function();
+            continue;
+        }
+        if (!std::ranges::contains(result, use))
+            result.push_back(std::move(use));
+    }
     return result;
 }
 
@@ -9247,20 +9400,30 @@ void TypeChecker::check_handler_dispatches(const HandlerScope *scope)
             binding = *existing;
         binding.effect = type_table_.intern(selection.effect);
         for (const auto &operation : selection.declaration->operations) {
-            for (const auto arity : operation_arities(selection, operation)) {
+            const auto &member = implementation.members.at(operation.name);
+            for (const auto &use : operation_uses(selection, operation, *member.declaration)) {
+                const auto arity = use.arity;
                 const auto operation_name
                     = arity ? std::format("{}$pack{}", operation.name, *arity) : operation.name;
-                const auto existing_operation = std::ranges::find(
-                    binding.operations, operation_name, &ResolvedHandlerSelection::Operation::name);
+                const auto existing_operation
+                    = std::ranges::find_if(binding.operations, [&](const auto &entry) {
+                          return entry.name == operation_name
+                              && effect_dispatches_[entry.dispatch].operation_arguments
+                              == use.arguments;
+                      });
                 const bool fresh_operation = existing_operation == binding.operations.end();
-                const auto &member = implementation.members.at(operation.name);
                 CheckedEffectDispatch dispatch;
                 if (member.declaration->is_control) {
                     const CheckedExpressions *previous = nullptr;
                     if (!fresh_operation)
                         previous = &effect_dispatches_[existing_operation->dispatch].body;
                     dispatch = std::get<0>(check_control(
-                        selection, operation, member, &*selection.owner->result, previous, arity));
+                        selection, operation, member, &*selection.owner->result, previous, use));
+                    if (dispatch.body.deferred_functions.contains(member.declaration)) {
+                        if (!concrete_arguments(selection.arguments))
+                            defer_current_function();
+                        continue;
+                    }
                 } else {
                     dispatch.function = member.declaration;
                     dispatch.file = member.file_index;
@@ -9271,65 +9434,86 @@ void TypeChecker::check_handler_dispatches(const HandlerScope *scope)
                     for (auto &[syntax, type] : dispatch.body.checked_type_expressions)
                         type = owner_substitution.apply(type);
                 }
+                dispatch.operation_arguments = use.arguments;
                 const auto &member_ids = symbols_.parameters.at(member.declaration);
                 const auto offset = function_parameter_offset(*member.declaration);
                 if (!member.declaration->is_control) {
                     dispatch.arguments = selection.arguments;
                     dispatch.generic_parameters = selection.owner->parameters;
                     std::optional<std::size_t> shape;
-                    if (arity)
+                    if (arity && use.arguments.empty())
                         shape = function_instance(*member.declaration, *arity);
-                    for (std::size_t p = offset; p < member_ids.size(); ++p) {
-                        const auto &parameter = symbols_.generic_parameters.at(member_ids[p]);
-                        if (parameter.variadic) {
-                            assert(shape);
-                            const auto &elements
-                                = function_instances_[*shape].bindings.packs.at(member_ids[p]);
-                            dispatch.arguments.emplace_back(elements);
-                        } else if (parameter.kind == GenericParameter::Kind::Type) {
-                            HIRType type;
-                            type.parameter = parameter.symbol;
-                            dispatch.arguments.emplace_back(type_table_.intern(type));
-                        } else {
-                            auto value = ConstantExpression::parameter_value(parameter.symbol);
-                            if (parameter.kind == GenericParameter::Kind::String)
-                                value.string_type = true;
-                            else if (parameter.constant_type)
-                                value.integer_type = constant_integer_type(
-                                    type_table_.records[*parameter.constant_type]);
-                            dispatch.arguments.emplace_back(std::move(value));
-                        }
-                    }
-                    for (std::size_t p = offset; p < member_ids.size(); ++p) {
-                        const auto &parameter = symbols_.generic_parameters.at(member_ids[p]);
-                        if (parameter.variadic)
-                            continue;
-                        dispatch.generic_parameters.push_back(parameter);
-                        ++dispatch.operation_parameter_count;
-                    }
-                    if (shape) {
+                    if (!use.arguments.empty()) {
+                        dispatch.arguments.insert(
+                            dispatch.arguments.end(), use.arguments.begin(), use.arguments.end());
+                    } else {
                         for (std::size_t p = offset; p < member_ids.size(); ++p) {
                             const auto &parameter = symbols_.generic_parameters.at(member_ids[p]);
-                            if (!parameter.variadic)
-                                continue;
-                            for (const auto &element :
-                                function_instances_[*shape].bindings.packs.at(member_ids[p])) {
-                                const auto symbol
-                                    = type_table_.records[element.type_id()].parameter;
-                                const auto generated
-                                    = std::ranges::find(function_instances_[*shape].parameters,
-                                        symbol, &GenericParameter::symbol);
-                                assert(generated != function_instances_[*shape].parameters.end());
-                                dispatch.generic_parameters.push_back(*generated);
-                                ++dispatch.operation_parameter_count;
+                            if (parameter.variadic) {
+                                assert(shape);
+                                const auto &elements
+                                    = function_instances_[*shape].bindings.packs.at(member_ids[p]);
+                                dispatch.arguments.emplace_back(elements);
+                            } else if (parameter.kind == GenericParameter::Kind::Type) {
+                                HIRType type;
+                                type.parameter = parameter.symbol;
+                                dispatch.arguments.emplace_back(type_table_.intern(type));
+                            } else {
+                                auto value = ConstantExpression::parameter_value(parameter.symbol);
+                                if (parameter.kind == GenericParameter::Kind::String)
+                                    value.string_type = true;
+                                else if (parameter.constant_type)
+                                    value.integer_type = constant_integer_type(
+                                        type_table_.records[*parameter.constant_type]);
+                                dispatch.arguments.emplace_back(std::move(value));
                             }
                         }
-                        dispatch.function_instance = *shape;
+                        for (std::size_t p = offset; p < member_ids.size(); ++p) {
+                            const auto &parameter = symbols_.generic_parameters.at(member_ids[p]);
+                            if (parameter.variadic)
+                                continue;
+                            dispatch.generic_parameters.push_back(parameter);
+                            ++dispatch.operation_parameter_count;
+                        }
+                        if (shape) {
+                            for (std::size_t p = offset; p < member_ids.size(); ++p) {
+                                const auto &parameter
+                                    = symbols_.generic_parameters.at(member_ids[p]);
+                                if (!parameter.variadic)
+                                    continue;
+                                for (const auto &element :
+                                    function_instances_[*shape].bindings.packs.at(member_ids[p])) {
+                                    const auto symbol
+                                        = type_table_.records[element.type_id()].parameter;
+                                    const auto generated
+                                        = std::ranges::find(function_instances_[*shape].parameters,
+                                            symbol, &GenericParameter::symbol);
+                                    assert(
+                                        generated != function_instances_[*shape].parameters.end());
+                                    dispatch.generic_parameters.push_back(*generated);
+                                    ++dispatch.operation_parameter_count;
+                                }
+                            }
+                            dispatch.function_instance = *shape;
+                        }
                     }
-                    dispatch.call_arguments
-                        = function_instance_arguments(*member.declaration, dispatch.arguments);
+                    if (conditional_functions_.contains(member.declaration)) {
+                        if (!concrete_arguments(dispatch.arguments)) {
+                            defer_current_function();
+                            continue;
+                        }
+                        dispatch.function_instance = function_instance(
+                            *member.declaration, arity.value_or(0), dispatch.arguments);
+                    } else
+                        dispatch.call_arguments
+                            = function_instance_arguments(*member.declaration, dispatch.arguments);
                     TypeSubstitution implementation_substitution(
                         type_table_, member_ids, dispatch.arguments);
+                    if (!use.arguments.empty() && member.declaration->return_type) {
+                        auto &result = dispatch.body.checked_type_expressions.at(
+                            &*member.declaration->return_type);
+                        result = implementation_substitution.apply(result);
+                    }
                     for (const auto &parameter : member.declaration->parameters) {
                         auto type = implementation_substitution.apply(
                             dispatch.body.checked_type_expressions.at(&parameter.type));
@@ -9378,12 +9562,12 @@ void TypeChecker::check_handler_dispatches(const HandlerScope *scope)
                         require_effect(
                             substitution.apply(effect), selection.owner->expression->handler->span);
                     if (dispatch.function_instance)
-                        require_variadic_effects(
-                            function_instances_[*dispatch.function_instance].variadic_effects,
+                        require_operation_uses(
+                            function_instances_[*dispatch.function_instance].operation_uses,
                             substitution, selection.owner->expression->handler->span);
-                    else if (const auto found = inferred_variadic_effects_.find(member.declaration);
-                        found != inferred_variadic_effects_.end())
-                        require_variadic_effects(found->second, substitution,
+                    else if (const auto found = inferred_operation_uses_.find(member.declaration);
+                        found != inferred_operation_uses_.end())
+                        require_operation_uses(found->second, substitution,
                             selection.owner->expression->handler->span);
                     disabled_handlers_.pop_back();
                 }
@@ -10060,6 +10244,27 @@ void TypeChecker::validate_instances()
     return type_references_.at(symbols_.id(&declaration))->file_index;
 }
 
+std::vector<TypeChecker::MethodSelection> TypeChecker::receiver_methods(
+    const HIRType &input, const Expr &selector) const
+{
+    // A bound selects its own method even when the concrete receiver has
+    // another method with the same name.
+    if (template_facts_) {
+        const auto found = template_facts_->resolved_expressions.find(&selector);
+        if (found != template_facts_->resolved_expressions.end() && found->second.interface_call) {
+            const auto &call = *found->second.interface_call;
+            if (const auto *method = std::get_if<InterfaceMethodCall>(&call.dispatch)) {
+                TypeSubstitution substitution(type_table_, effect_arguments_);
+                const auto subject = substitution.apply(method->owner.subject);
+                const auto interface = substitution.apply(method->owner.interface);
+                return method_candidates(
+                    type_table_.records[subject], selector.value, type_table_.records[interface]);
+            }
+        }
+    }
+    return method_candidates(input, selector.value);
+}
+
 std::vector<TypeChecker::MethodSelection> TypeChecker::method_candidates(
     const HIRType &input, std::string_view name, std::optional<HIRType> explicit_interface) const
 {
@@ -10345,7 +10550,15 @@ std::optional<HIRType> TypeChecker::check_method_call(const Expr &call, const Ex
     }
     if (resolved.interface_call) {
         const auto &requirement = std::get<InterfaceMethodCall>(resolved.interface_call->dispatch);
+        if (type_table_.records[type_table_.resolve_alias(requirement.owner.subject)].kind
+                == HIRType::Kind::Tuple
+            && symbols_.instances.equality_interface
+            && declaration_for(resolve_alias(type_table_.records[requirement.owner.interface]))
+                == declaration_for(type_table_.records[*symbols_.instances.equality_interface]))
+            check_tuple_equality(requirement.owner.subject);
         for (const auto &instance : symbols_.instances.entries) {
+            if (instance.tuple_equality)
+                continue;
             if (declaration_for(resolve_alias(type_table_.records[instance.interface_type]))
                     != declaration_for(type_table_.records[requirement.owner.interface])
                 || requirement.method >= instance.methods.size())
@@ -10375,6 +10588,10 @@ std::optional<HIRType> TypeChecker::check_method_call(const Expr &call, const Ex
             const auto solution = solver.unify();
             if (!solution.errors.empty())
                 continue;
+            // A generic bound can select an implementation whose body needs
+            // concrete arguments. Resolve that call during frontend specialization.
+            if (conditional_functions_.contains(&function) && !active_generic_parameters_.empty())
+                defer_current_function();
             for (const auto &[id, variable] : variables.types) {
                 const auto type = solution.resolve(variable);
                 if (!TypeAnalysis(type_table_).inspect(type).inference)
@@ -10385,11 +10602,11 @@ std::optional<HIRType> TypeChecker::check_method_call(const Expr &call, const Ex
             TypeSubstitution effects(type_table_, bindings);
             if (arity) {
                 const auto shape = function_instance(function, *arity);
-                require_variadic_effects(
-                    function_instances_[shape].variadic_effects, effects, call.span);
-            } else if (const auto found = inferred_variadic_effects_.find(&function);
-                found != inferred_variadic_effects_.end()) {
-                require_variadic_effects(found->second, effects, call.span);
+                require_operation_uses(
+                    function_instances_[shape].operation_uses, effects, call.span);
+            } else if (const auto found = inferred_operation_uses_.find(&function);
+                found != inferred_operation_uses_.end()) {
+                require_operation_uses(found->second, effects, call.span);
             }
         }
     }
@@ -10644,6 +10861,33 @@ std::optional<HIRType> TypeChecker::infer_unary(const Expr &expression)
     return std::nullopt;
 }
 
+void TypeChecker::check_tuple_equality(TypeId tuple)
+{
+    // The generated tuple method calls Eq for each element. Queue dependent
+    // implementations here, before their checked bodies are needed by lowering.
+    const auto &elements = type_table_.records[type_table_.resolve_alias(tuple)].arguments;
+    for (const auto &element : elements) {
+        const auto type = element.type_id();
+        const auto evidence = symbols_.instances.resolve_equality(type_table_, type, type);
+        const auto *match = std::get_if<InstanceMatch>(&evidence);
+        if (!match)
+            continue;
+        const auto &implementation = symbols_.instances.entries[match->instance];
+        if (implementation.tuple_equality) {
+            check_tuple_equality(type);
+            continue;
+        }
+        const auto found = function_sources_.find(implementation.methods.front());
+        if (found == function_sources_.end()
+            || !conditional_functions_.contains(found->second.declaration))
+            continue;
+        if (concrete_arguments(match->arguments))
+            function_instance(*found->second.declaration, 0, match->arguments);
+        else
+            defer_current_function();
+    }
+}
+
 void TypeChecker::resolve_equality(const Expr &expression)
 {
     const auto effective_type = [&](const Expr &operand) -> std::optional<TypeId> {
@@ -10680,12 +10924,30 @@ void TypeChecker::resolve_equality(const Expr &expression)
             { BinaryTypeConstraint(BinaryTypeConstraint::Kind::EqualityComparable, *left, *right),
                 { } },
             expression.span);
+        if (symbols_.instances.equality_interface && !active_generic_parameters_.empty()) {
+            for (const auto &instance : symbols_.instances.entries) {
+                if (instance.tuple_equality || instance.methods.empty()
+                    || declaration_for(type_table_.records[instance.interface_type])
+                        != declaration_for(
+                            type_table_.records[*symbols_.instances.equality_interface]))
+                    continue;
+                const auto found = function_sources_.find(instance.methods.front());
+                if (found != function_sources_.end()
+                    && conditional_functions_.contains(found->second.declaration)) {
+                    defer_current_function();
+                    break;
+                }
+            }
+        }
         HIRInterfaceCall requirement { .dispatch = EqualityCall { } };
         requirement.parameter_types = { *left, *right };
         requirement.return_type = type_table_.intern(builtin_type(bool_type_, bool_type_->name));
         facts_.resolved_expressions[&expression].interface_call = std::move(requirement);
         return;
     }
+    if (const auto *match = std::get_if<InstanceMatch>(&evidence);
+        match && symbols_.instances.entries[match->instance].tuple_equality)
+        check_tuple_equality(*left);
     const auto bound = symbols_.instances.equality_bound(type_table_, *right);
     if (!bound)
         return;
@@ -10702,9 +10964,11 @@ void TypeChecker::resolve_equality(const Expr &expression)
     resolved.interface_call = candidate.interface_call;
     facts_.expression_generic_arguments[&expression] = candidate.arguments;
     if (current_function_ && resolved.function
-        && !symbols_.parameters.at(resolved.function).empty())
+        && !symbols_.parameters.at(resolved.function).empty()) {
         record_generic_call_edge(
             *current_function_, *resolved.function, candidate.arguments, expression.span);
+        select_function_instance(expression, *resolved.function, candidate.arguments);
+    }
 }
 
 std::optional<HIRType> TypeChecker::infer_binary(ScalarOperator operation,
@@ -10748,11 +11012,15 @@ std::optional<HIRType> TypeChecker::infer_binary(ScalarOperator operation,
         left = infer_left();
     } else {
         left = infer_left();
+        const auto outer = branch_context_;
+        if (kind == ScalarOperatorKind::Logical)
+            branch_context_ = BranchContext::Runtime;
         right = infer_expression(right_expression,
             left.has_value() && right_constant && numeric_context(*left)
                     && kind != ScalarOperatorKind::Shift
                 ? &*left
                 : nullptr);
+        branch_context_ = outer;
     }
     if (!left.has_value() || !right.has_value()) {
         return std::nullopt;
@@ -11055,10 +11323,10 @@ std::optional<HIRType> TypeChecker::check_effect_operation_call(const Expr &expr
         const auto arity = facts_.variadic_calls.at(&expression).element_types.size();
         facts_.effect_calls[&expression].operation
             = std::format("{}$pack{}", operation->name, arity);
-        require_effect(
-            instantiated, expression.span, std::pair { operation->name, arity }, operation->name);
+        require_effect(instantiated, expression.span, operation->name, arity, operation_arguments);
     } else {
-        require_effect(instantiated, expression.span, std::nullopt, operation->name);
+        require_effect(
+            instantiated, expression.span, operation->name, std::nullopt, operation_arguments);
     }
     return substitution.apply(operation_result_type(*operation));
 }
@@ -11082,8 +11350,11 @@ std::optional<HIRType> TypeChecker::infer_call(const Expr &expression, const HIR
         return infer_type_constructor_call(expression, callee);
 
     if (callee.kind == Expr::Kind::Name && callee.value == "compile_error") {
-        report(
-            current_file_, "compile_error requires a constant-evaluation context", expression.span);
+        if (branch_context_ == BranchContext::Selected)
+            execute_compile_error(expression, current_file_, current_parameters());
+        else
+            report(current_file_, "compile_error requires a constant-evaluation context",
+                expression.span);
         return never_type();
     }
 
@@ -11433,7 +11704,7 @@ std::optional<HIRType> TypeChecker::infer_call(const Expr &expression, const HIR
         const auto receiver_checkpoint = diagnostics_.checkpoint();
         const auto receiver = infer_expression(*callee.children.front());
         if (receiver) {
-            auto candidates = method_candidates(*receiver, callee.value);
+            auto candidates = receiver_methods(*receiver, callee);
             if (candidates.size() > 1) {
                 report(current_file_, "ambiguous method owner for `" + callee.value + "`",
                     callee.span);
@@ -11578,7 +11849,8 @@ void TypeChecker::add_catch_dispatch(
 }
 
 void TypeChecker::require_effect(const HIRType &effect, SourceSpan span,
-    std::optional<std::pair<std::string, std::size_t>> variadic, std::string_view operation_name)
+    std::string_view operation_name, std::optional<std::size_t> arity,
+    const std::vector<GenericArgument> &arguments)
 {
     if (constant_context_depth_ != 0 || unevaluated_type_query_depth_ != 0)
         return;
@@ -11588,8 +11860,7 @@ void TypeChecker::require_effect(const HIRType &effect, SourceSpan span,
         if (declaration->is_error) {
             const std::optional<std::string> operation = !operation_name.empty()
                 ? std::optional<std::string> { operation_name }
-                : variadic ? std::optional<std::string> { variadic->first }
-                           : std::nullopt;
+                : std::nullopt;
             for (auto &handler_scope : std::views::reverse(handler_scopes_)) {
                 if (!handler_scope->catches_errors)
                     continue;
@@ -11618,12 +11889,16 @@ void TypeChecker::require_effect(const HIRType &effect, SourceSpan span,
             }
         }
     }
+    const auto record_use = [&](EffectOperationUses &uses) {
+        EffectOperationUse use { effect_id, std::string(operation_name), arity, arguments };
+        if (!std::ranges::contains(uses, use))
+            uses.push_back(std::move(use));
+    };
     if (auto selected = select_handler(effect, span); selected.has_value()) {
         if (selected->owner == nullptr)
             return;
-        if (variadic)
-            selected->owner->variadic_effects.insert(
-                { effect_id, variadic->first, variadic->second });
+        if (arity || !arguments.empty())
+            record_use(selected->owner->operation_uses);
         if (std::none_of(handler_checks_.begin(), handler_checks_.end(), [&](const auto &existing) {
                 return existing.owner->checked == selected->owner->checked
                     && type_table_.intern(existing.effect) == type_table_.intern(effect)
@@ -11644,21 +11919,23 @@ void TypeChecker::require_effect(const HIRType &effect, SourceSpan span,
         direct_effects_[current_function_].uses.insert(effect_id);
         span.file_index = current_file_;
         direct_effects_[current_function_].origins.try_emplace(effect_id, span);
-        if (variadic)
-            direct_variadic_effects_[current_function_].insert(
-                { effect_id, variadic->first, variadic->second });
+        if (arity || !arguments.empty())
+            record_use(direct_operation_uses_[current_function_]);
     }
 }
 
-void TypeChecker::require_variadic_effects(
-    const VariadicEffects &effects, TypeSubstitution &substitution, SourceSpan span)
+void TypeChecker::require_operation_uses(
+    const EffectOperationUses &effects, TypeSubstitution &substitution, SourceSpan span)
 {
     // Requiring effects can update the caller's summary, including recursive calls.
     // NOLINTNEXTLINE(performance-unnecessary-copy-initialization)
-    const auto snapshot = effects;
-    for (const auto &use : snapshot)
-        require_effect(type_table_.records[substitution.apply(use.effect)], span,
-            std::pair { use.operation, use.arity });
+    auto snapshot = effects;
+    for (auto &use : snapshot) {
+        for (auto &argument : use.arguments)
+            argument = substitution.argument(argument);
+        require_effect(type_table_.records[substitution.apply(use.effect)], span, use.operation,
+            use.arity, use.arguments);
+    }
 }
 
 void TypeChecker::require_function_effects(
@@ -11679,7 +11956,7 @@ void TypeChecker::require_function_effects(
         for (const auto &parameter : instance.parameters)
             ids.push_back(parameter.symbol);
         TypeSubstitution substitution(type_table_, ids, expanded);
-        require_variadic_effects(instance.variadic_effects, substitution, span);
+        require_operation_uses(instance.operation_uses, substitution, span);
         TypeSubstitution declared(type_table_, parameters, arguments);
         if (function.uses)
             for (const auto &effect : *function.uses)
@@ -11698,9 +11975,9 @@ void TypeChecker::require_function_effects(
         = inferred == inferred_effects_.end() ? empty_effects : inferred->second;
     const auto effects = checked_effect_bound(function, escaping_effects, false);
     TypeSubstitution substitution(type_table_, parameters, arguments);
-    if (const auto found = inferred_variadic_effects_.find(&function);
-        found != inferred_variadic_effects_.end())
-        require_variadic_effects(found->second, substitution, span);
+    if (const auto found = inferred_operation_uses_.find(&function);
+        found != inferred_operation_uses_.end())
+        require_operation_uses(found->second, substitution, span);
     for (const auto &effect : effects.uses)
         require_effect(substitution.apply(effect), span);
 }
@@ -11953,6 +12230,46 @@ std::optional<HIRType> TypeChecker::infer_index(const Expr &expression)
     return type_table_.records[base->arguments.front().type_id()];
 }
 
+void TypeChecker::defer_current_function()
+{
+    conditional_functions_.insert(current_function_);
+    facts_.deferred_functions.insert(current_function_);
+}
+
+bool TypeChecker::concrete_arguments(const std::vector<GenericArgument> &arguments)
+{
+    const auto concrete = [&](const GenericArgument &argument, const auto &self) -> bool {
+        if (argument.is_pack())
+            return std::ranges::all_of(argument.pack(),
+                [&](const GenericArgument &element) { return self(element, self); });
+        return argument.is_type() ? !TypeAnalysis(type_table_).inspect(argument.type_id()).dependent
+                                  : !argument.constant().dependent();
+    };
+    return std::ranges::all_of(
+        arguments, [&](const GenericArgument &argument) { return concrete(argument, concrete); });
+}
+
+void TypeChecker::select_function_instance(
+    const Expr &call, const FuncDecl &function, const std::vector<GenericArgument> &arguments)
+{
+    if (arguments.size() != symbols_.parameters.at(&function).size())
+        return;
+    const auto pack = facts_.variadic_calls.find(&call);
+    const bool variadic = pack != facts_.variadic_calls.end();
+    const auto arity = variadic ? pack->second.element_types.size() : 0;
+    if (!conditional_functions_.contains(&function)) {
+        if (variadic)
+            facts_.function_instances[&call] = { function_instance(function, arity),
+                function_instance_arguments(function, arguments) };
+        return;
+    }
+    if (concrete_arguments(arguments)) {
+        facts_.function_instances[&call] = { function_instance(function, arity, arguments), { } };
+    } else if (current_function_) {
+        defer_current_function();
+    }
+}
+
 std::optional<HIRType> TypeChecker::check_function_call(const Expr &call, const FuncDecl &function,
     const std::vector<const Expr *> &arguments,
     const std::vector<GenericArgument> &generic_arguments,
@@ -11989,34 +12306,7 @@ std::optional<HIRType> TypeChecker::check_function_call(const Expr &call, const 
     }
     check_call_arguments(
         call, arguments, parameter_types, function.c_variadic, std::move(implicit_first));
-    if (const auto pack = facts_.variadic_calls.find(&call);
-        pack != facts_.variadic_calls.end() && generic_arguments.size() == parameter_ids.size()) {
-        const auto arity = pack->second.element_types.size();
-        facts_.function_instances[&call] = { function_instance(function, arity),
-            function_instance_arguments(function, generic_arguments) };
-    }
-    if (conditional_functions_.contains(&function)
-        && generic_arguments.size() == parameter_ids.size()) {
-        const auto concrete = [&](const GenericArgument &argument, const auto &self) -> bool {
-            if (argument.is_pack())
-                return std::ranges::all_of(argument.pack(),
-                    [&](const GenericArgument &element) { return self(element, self); });
-            return argument.is_type()
-                ? !TypeAnalysis(type_table_).inspect(argument.type_id()).dependent
-                : !argument.constant().dependent();
-        };
-        if (std::ranges::all_of(generic_arguments,
-                [&](const GenericArgument &argument) { return concrete(argument, concrete); })) {
-            const auto pack = facts_.variadic_calls.find(&call);
-            const auto arity
-                = pack == facts_.variadic_calls.end() ? 0 : pack->second.element_types.size();
-            facts_.function_instances[&call]
-                = { function_instance(function, arity, generic_arguments), { } };
-        } else if (current_function_) {
-            conditional_functions_.insert(current_function_);
-            facts_.deferred_functions.insert(current_function_);
-        }
-    }
+    select_function_instance(call, function, generic_arguments);
     auto result = substitution.apply(
         function.return_type ? signature_type(*function.return_type) : unit_type());
     if (bool(function.owner_target())) {

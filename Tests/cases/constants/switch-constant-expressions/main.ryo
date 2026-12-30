@@ -40,6 +40,13 @@ test "value switch cases accept arbitrary constant expressions" {
     }
     testing.expect(bool_result == 2);
 
+    var array: [2]u8;
+    switch usize(2) {
+        case array.len: result = 42;
+        case _: missing();
+    }
+    testing.expect(result == 42);
+
 }
 
 const select(N: i32): i32 = {

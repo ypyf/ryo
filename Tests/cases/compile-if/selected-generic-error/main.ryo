@@ -1,5 +1,5 @@
 func invalid[B: bool]() {
-    compile_if B { missing(); }
+    if B { missing(); }
 }
 func main() { invalid[true](); }
 

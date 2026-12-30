@@ -1273,18 +1273,20 @@ private:
             const auto header = new_block();
             branch_to(header);
             current_ = header;
-            if (!statement.expression.has_value())
-                return;
-            const auto condition = lower_expression(*statement.expression, false);
-            if (!condition.has_value())
-                return;
             const auto body = new_block();
             const auto exit = new_block();
-            MirTerminator branch;
-            branch.kind = MirTerminatorKind::ConditionalBranch;
-            branch.operands.push_back(condition->id);
-            branch.successors = { edge(body, MirEdgeKind::True), edge(exit, MirEdgeKind::False) };
-            mir_.blocks[current_].terminator = std::move(branch);
+            if (statement.expression) {
+                const auto condition = lower_expression(*statement.expression, false);
+                if (!condition)
+                    return;
+                MirTerminator branch;
+                branch.kind = MirTerminatorKind::ConditionalBranch;
+                branch.operands.push_back(condition->id);
+                branch.successors
+                    = { edge(body, MirEdgeKind::True), edge(exit, MirEdgeKind::False) };
+                mir_.blocks[current_].terminator = std::move(branch);
+            } else
+                branch_to(body);
             loops_.push_back({ header, exit, scope_ids_.size() });
             current_ = body;
             lower_statements(statement.body, true);
@@ -1569,6 +1571,10 @@ public:
         }
         for (std::size_t i = 0; i < instances_.size(); ++i) {
             const auto &instance = instances_[i];
+            // Open pack shapes only discover dependencies for conditional functions.
+            if (ordinary_facts->deferred_functions.contains(instance.function)
+                && instance.specialization_arguments.empty())
+                continue;
             facts_ = &instance.body;
             build_function(*instance.function,
                 static_cast<FunctionId>(symbols_.functions.size() + dispatches_.size() + i),
@@ -1579,7 +1585,19 @@ public:
             for (std::size_t method = 0; method < implementation.methods.size(); ++method) {
                 const auto original = implementation.methods[method];
                 const auto found = function_sources_.find(original);
-                if (found != function_sources_.end() && !found->second->parameters.empty()
+                if (implementation.tuple_equality || found == function_sources_.end())
+                    continue;
+                if (ordinary_facts->deferred_functions.contains(found->second)) {
+                    auto &targets = implementation.specialized_methods[method];
+                    for (std::size_t i = 0; i < instances_.size(); ++i) {
+                        const auto &instance = instances_[i];
+                        if (instance.function == found->second
+                            && !instance.specialization_arguments.empty())
+                            targets.push_back({ instance.specialization_arguments,
+                                static_cast<FunctionId>(
+                                    symbols_.functions.size() + dispatches_.size() + i) });
+                    }
+                } else if (!found->second->parameters.empty()
                     && found->second->parameters.back().variadic) {
                     const auto *source = found->second;
                     auto &shapes = implementation.variadic_methods[method].emplace();
@@ -2394,13 +2412,36 @@ private:
         }
         std::vector<NodeId> result;
         for (const auto &source : statements) {
-            if (source->kind == Stmt::Kind::CompileIf) {
-                const auto selected = facts_->compile_if_selections.at(source.get());
+            if (const auto selected = facts_->selected_branches.find(source.get());
+                selected != facts_->selected_branches.end()) {
+                if (!selected->second)
+                    continue;
                 HIRStatement block;
                 block.kind = HIRStatementKind::Block;
                 block.span = source->span;
                 block.span.file_index = current_file_;
-                block.body = build_statements(selected ? source->body : source->else_body, true);
+                scopes_.emplace_back();
+                if (const auto payload = facts_->selected_payloads.find(source.get());
+                    payload != facts_->selected_payloads.end()) {
+                    const auto &[pattern, value] = payload->second;
+                    const auto type = facts_->resolved_pattern_payloads.at(pattern);
+                    HIRStatement local;
+                    local.kind = HIRStatementKind::Local;
+                    local.span = pattern->span;
+                    local.span.file_index = current_file_;
+                    local.name = *pattern->binding;
+                    local.expression = build_constant_expression(value, type, local.span);
+                    const auto declaration = add_declaration(HIRDeclarationKind::Local, local.name,
+                        type, current_function_declaration_, local.span);
+                    scopes_.back().emplace(local.name, declaration);
+                    local.binding = HIRParameter { declaration, local.name, type, local.span };
+                    local.id = static_cast<NodeId>(program_.statements.size());
+                    block.body.push_back(local.id);
+                    program_.statements.push_back(std::move(local));
+                }
+                auto body = build_statements(*selected->second, false);
+                block.body.insert(block.body.end(), body.begin(), body.end());
+                scopes_.pop_back();
                 block.id = static_cast<NodeId>(program_.statements.size());
                 result.push_back(block.id);
                 program_.statements.push_back(std::move(block));
@@ -2443,7 +2484,8 @@ private:
                 const auto type = facts_->constant_binding_types.at(variable);
                 typed.expression = build_constant_expression(
                     facts_->constant_binding_values.at(variable), type, source->span);
-            } else if (expression != nullptr && !facts_->pack_references.contains(expression)) {
+            } else if (expression != nullptr && !facts_->pack_references.contains(expression)
+                && !facts_->unconditional_loops.contains(source.get())) {
                 if (variable && variable->declared_type.has_value()) {
                     const auto type = register_type(
                         facts_->checked_type_expressions.at(&*variable->declared_type));
@@ -2825,6 +2867,16 @@ private:
         return true;
     }
 
+    void apply_function_instance(const Expr &source, HIRExpression &typed) const
+    {
+        if (const auto instance = facts_->function_instances.find(&source);
+            instance != facts_->function_instances.end() && typed.resolved_call) {
+            typed.resolved_call->function = static_cast<FunctionId>(
+                symbols_.functions.size() + dispatches_.size() + instance->second.instance);
+            typed.resolved_call->arguments = instance->second.arguments;
+        }
+    }
+
     NodeId build_expression(const Expr &source, std::optional<TypeId> expected_type = std::nullopt,
         bool preserve_location = false)
     {
@@ -3202,6 +3254,14 @@ private:
                             symbols_.functions.size() + operation.dispatch);
                         const auto &dispatch = dispatches_[operation.dispatch];
                         lowered.operation_parameter_count = dispatch.operation_parameter_count;
+                        for (const auto &argument : dispatch.operation_arguments) {
+                            if (argument.is_pack())
+                                lowered.operation_arguments.insert(
+                                    lowered.operation_arguments.end(), argument.pack().begin(),
+                                    argument.pack().end());
+                            else
+                                lowered.operation_arguments.push_back(argument);
+                        }
                         for (std::size_t p = 0; p < dispatch.generic_parameters.size()
                                 - dispatch.operation_parameter_count;
                             ++p) {
@@ -3414,6 +3474,7 @@ private:
                     arguments != facts_->expression_generic_arguments.end())
                     target.arguments = arguments->second;
                 typed.resolved_call = std::move(target);
+                apply_function_instance(source, typed);
                 for (const auto child : children)
                     typed.arguments.push_back({ child, program_.expressions[child].type });
                 if (negate) {
@@ -3643,12 +3704,8 @@ private:
                         { children[index], program_.expressions[children[index]].type });
             }
         }
-        if (const auto instance = facts_->function_instances.find(&source);
-            instance != facts_->function_instances.end() && typed.resolved_call) {
-            typed.resolved_call->function = static_cast<FunctionId>(
-                symbols_.functions.size() + dispatches_.size() + instance->second.instance);
-            typed.resolved_call->arguments = instance->second.arguments;
-        }
+        if (source.kind == Expr::Kind::Call)
+            apply_function_instance(source, typed);
         if (source.kind == Expr::Kind::Call && !source.children.empty()) {
             const auto callee
                 = facts_->resolved_expressions.find(&source.children.front()->reference());
@@ -3930,6 +3987,13 @@ HIRVerificationResult verify_hir(const HIRProgram &program)
             != TypeDecl::Kind::Interface)
             fail("HIR instance owner is not an interface");
         for (std::size_t i = 0; i < instance.methods.size(); ++i) {
+            if (const auto targets = instance.specialized_methods.find(i);
+                targets != instance.specialized_methods.end()) {
+                for (const auto &target : targets->second)
+                    if (!function_exists(target.function))
+                        fail("HIR instance has an invalid specialized implementation");
+                continue;
+            }
             if (i < instance.variadic_methods.size() && instance.variadic_methods[i]) {
                 for (const auto &[arity, method] : *instance.variadic_methods[i])
                     if (!function_exists(method))
@@ -4151,6 +4215,8 @@ HIRVerificationResult verify_hir(const HIRProgram &program)
             && (expression.kind != HIRExpressionKind::Perform || !expression.effect_type.has_value()
                 || !type_exists(*expression.effect_type)))
             fail("HIR effect operation has no valid effect type");
+        if (expression.kind == HIRExpressionKind::Call && !expression.resolved_call)
+            fail("HIR call has no resolved target");
         if (expression.resolved_call && expression.resolved_call->interface_call) {
             const auto &requirement = *expression.resolved_call->interface_call;
             if (expression.resolved_call->kind != HIRCallTarget::Kind::Interface

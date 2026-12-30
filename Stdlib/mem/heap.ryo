@@ -1,7 +1,7 @@
 import "std/ffi";
 import "std/sys";
 
-compile_if sys.target.os == "windows" {
+if sys.target.os == "windows" {
     import "std/limits";
 
     extern "C" func windows_get_process_heap() *ffi.c_void as "GetProcessHeap";

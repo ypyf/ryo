@@ -5,7 +5,7 @@ import "std/testing";
 
 const matches(N: usize, value: [N]u8): bool = value == "windows";
 
-compile_if false {
+if false {
     import "unavailable";
     const invalid = missing_name;
     func selected_value() i32 { return 0; }
@@ -14,7 +14,7 @@ compile_if false {
 } else if platform.pointer_width == 64 && environment.target.endianness == "little" {
     import "selected" as dependency;
     func selected_value() i32 { return dependency.value(); }
-    compile_if choice {
+    if choice {
         type Chosen struct { value: i32, }
         const chosen: i32 = 17;
     } else {
@@ -29,13 +29,13 @@ compile_if false {
 
 func read(value: Chosen) i32 { return value.value; }
 
-compile_if true {
+if true {
     type Read interface { read(self) i32; }
     type Item struct {}
     instance Read for Item {
         func read(self: Self) i32 { return 23; }
     }
-}
+} else if unavailable() { import "never-loaded"; }
 
 test "conditional imports declarations instances and enums" {
     testing.expect(selected_value() == 29);

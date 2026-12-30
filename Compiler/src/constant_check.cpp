@@ -387,7 +387,8 @@ std::optional<ConstantExpression> TypeChecker::expression_constant(const Expr &e
     if (const auto found = facts_.constant_expressions.find(&expression);
         found != facts_.constant_expressions.end())
         return found->second;
-    auto value = resolve_constant_syntax(expression, current_file_, current_parameters(), false);
+    auto value = resolve_constant_syntax(
+        expression, current_file_, current_parameters(), ConstantContext::Ordinary);
     if (value)
         value = TypeSubstitution(type_table_, effect_arguments_).constant(*value);
     facts_.constant_expressions.emplace(&expression, value);

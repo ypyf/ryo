@@ -1,4 +1,4 @@
-compile_if 1 { func main() {} }
+if 1 { func main() {} }
 
 // RUN: compile
 // EXIT: 1

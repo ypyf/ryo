@@ -14,7 +14,7 @@ import { Option, Option.Some, Option.None } from "std/option";
 
 pub type Stdio = types.Stdio;
 
-compile_if sys.target.os == "windows" {
+if sys.target.os == "windows" {
     import "std/process/platform/windows" as platform;
 } else if sys.target.os == "linux" || sys.target.os == "macos" {
     import "std/process/platform/posix" as platform;
@@ -204,7 +204,7 @@ func valid_environment_entry(value: string.String) bool {
 }
 
 func null_device_path() []const u8 {
-    compile_if sys.target.os == "windows" {
+    if sys.target.os == "windows" {
         return "NUL";
     } else {
         return "/dev/null";
@@ -282,7 +282,7 @@ func spawn_process(config: ProcessConfig, working_directory: *const ffi.c_char)
     if needs_null_device { null_device_pointer = null_device.as_ptr(); }
 
     var result: types.SpawnResult;
-    compile_if sys.target.os == "windows" {
+    if sys.target.os == "windows" {
         result = platform.spawn(program.as_ptr(), argument_pointers.ptr,
             config.arguments.len + argv_first_argument_index, environment_pointers.ptr,
             environment_initialized, working_directory, null_device_pointer,

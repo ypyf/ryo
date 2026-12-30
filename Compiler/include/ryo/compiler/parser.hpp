@@ -248,7 +248,6 @@ struct Stmt {
         Defer,
         Block,
         If,
-        CompileIf,
         While,
         CompileTimeExpansion,
         Switch,
@@ -398,14 +397,14 @@ struct TopDecl {
     std::variant<TypeDecl, FuncDecl, EffectDecl, VarDecl> value;
 };
 
-struct CompileIfDecl {
+struct IfDecl {
     struct Branch {
         ExprPtr condition;
         std::vector<ImportDecl> imports;
         std::vector<TopDecl> declarations;
         std::vector<TestDecl> tests;
         std::vector<std::shared_ptr<InstanceSyntax>> instances;
-        std::vector<CompileIfDecl> compile_ifs;
+        std::vector<IfDecl> conditional_declarations;
         std::vector<ExprPtr> compile_errors;
     };
     std::vector<Branch> branches;
@@ -420,7 +419,7 @@ struct SourceFile {
     bool is_virtual = false;
     std::vector<ImportDecl> imports;
     std::vector<TopDecl> declarations;
-    std::vector<CompileIfDecl> compile_ifs;
+    std::vector<IfDecl> conditional_declarations;
     std::vector<TestDecl> tests;
     std::vector<std::shared_ptr<InstanceSyntax>> instances;
     std::vector<ExprPtr> compile_errors;

@@ -45,7 +45,7 @@ const default_directory_mode: ffi.c_uint = ffi.c_uint(
 const success: i32 = 0;
 const failure: i32 = -1;
 
-compile_if sys.target.os == "linux" {
+if sys.target.os == "linux" {
     type Dirent extern "C" struct {
         inode: u64,
         offset: i64,

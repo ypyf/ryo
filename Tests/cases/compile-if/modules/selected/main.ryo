@@ -1,2 +1,2 @@
-compile_if true { const enabled = true; }
-compile_if enabled { pub func value() i32 { return 29; } }
+if true { const enabled = true; }
+if enabled { pub func value() i32 { return 29; } }

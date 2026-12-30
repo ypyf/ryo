@@ -8,7 +8,6 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
-#include <set>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -272,6 +271,7 @@ struct HIRStatement {
     bool is_initialization = false;
     ScalarOperator assignment_operator = ScalarOperator::None;
     std::string name;
+    // A While with no condition repeats until an explicit control transfer.
     std::optional<NodeId> expression;
     std::optional<NodeId> second_expression;
     std::optional<HIRParameter> binding;
@@ -703,13 +703,14 @@ struct EffectOperationCall {
     std::vector<GenericArgument> arguments;
 };
 
-struct VariadicEffect {
+struct EffectOperationUse {
     TypeId effect = 0;
     std::string operation;
-    std::size_t arity = 0;
-    auto operator<=>(const VariadicEffect &) const = default;
+    std::optional<std::size_t> arity;
+    std::vector<GenericArgument> arguments;
+    bool operator==(const EffectOperationUse &) const = default;
 };
-using VariadicEffects = std::set<VariadicEffect>;
+using EffectOperationUses = std::vector<EffectOperationUse>;
 
 struct CheckedHandlerScope {
     bool addressed_entry = false;
@@ -771,7 +772,12 @@ struct CheckedExpressions {
     std::unordered_map<const VarDecl *, ConstantExpression> constant_binding_values;
     std::unordered_map<const Expr *, ScalarOperator> scalar_operators;
     std::unordered_map<const Stmt *, ScalarOperator> assignment_operators;
-    std::unordered_map<const Stmt *, bool> compile_if_selections;
+    // A null body eliminates the statement. An absent entry retains runtime control flow.
+    std::unordered_map<const Stmt *, const std::vector<StmtPtr> *> selected_branches;
+    std::unordered_map<const Stmt *, std::pair<const EnumPattern *, ConstantExpression>>
+        selected_payloads;
+    std::unordered_set<const Stmt *> unconditional_loops;
+    std::unordered_set<const Stmt *> loops_with_break;
     std::unordered_set<const FuncDecl *> deferred_functions;
     std::unordered_map<const Expr *, TypeId> expression_types;
     std::unordered_map<const std::vector<StmtPtr> *, TypeId> block_types;
@@ -829,6 +835,7 @@ struct CheckedEffectDispatch {
     TypeId result = 0;
     std::vector<GenericArgument> arguments;
     std::vector<GenericArgument> call_arguments;
+    std::vector<GenericArgument> operation_arguments;
     std::size_t operation_parameter_count = 0;
     CheckedExpressions body;
     ConstraintSet constraints;
@@ -841,7 +848,7 @@ struct CheckedFunctionInstance {
     std::size_t arity = 0;
     GenericBindings bindings;
     std::vector<GenericArgument> specialization_arguments;
-    VariadicEffects variadic_effects;
+    EffectOperationUses operation_uses;
     std::vector<GenericParameter> parameters;
     CheckedExpressions body;
     ConstraintSet constraints;

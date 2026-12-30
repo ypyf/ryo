@@ -426,24 +426,52 @@ removing a handler scope. Closure storage is documented in [Closure storage](run
 
 ## Conditional compilation and module loading
 
-The parser preserves module conditional branches and local `CompileIf`
+New control structures must implement the
+[general rule for control structures](semantic.md#general-rule-for-control-structures).
+Define which expressions determine selection, their evaluation order, and
+which operations remain at runtime. The parser checks all syntax. The frontend
+uses the shared constant evaluator and records each decision before checking
+the retained bodies. Flow analysis and lowering consume that same decision.
+Verify that syntax errors in discarded code are diagnosed, semantic errors
+there are ignored, and the same errors in retained code are reported. Cover
+generic specialization and runtime control flow when applicable.
+
+The parser preserves module conditional branches and local control
 statements, including inactive syntax. The loader builds selected module views
 while retaining the parsed branch trees. It loads unconditional dependencies,
 then asks `TypeChecker::select_compile_conditions` for semantic decisions.
-Selection reuses constant binding checks, generic constant application,
+Selection reuses constant expression resolution, generic constant application,
 substitution, and Boolean evaluation. Successful decisions add declarations and
 imports to the selected view. Unresolved conditions are retried after progress,
 and their diagnostics are published when no further progress is possible.
 Provisional declaration diagnostics are retained with the failed conditions.
 The completed view undergoes the ordinary full semantic check.
 
-Local branch selections are stored in `CheckedExpressions`, separately for each
-checked function instance and compile-time expansion iteration. The checker
-establishes scope, effects, constraints, and control flow for selected statements.
+The checker records the selected statement list for `if` and `switch` in
+`CheckedExpressions::selected_branches` for each function instance and
+compile-time expansion iteration. A null list removes the statement, including
+a constant-false loop. A constant-true loop becomes a HIR `While` without a
+condition. Its MIR header goes directly to the body, and only breaks targeting
+that loop can reach its exit. A selected enum payload initializes a scoped
+local from the checked constant value.
+The checker establishes scope, effects, constraints, and control flow for
+selected statements.
+
 Dependent function bodies and their generic callers use frontend instances keyed
-by declaration, variadic arity, and concrete generic arguments. HIR construction
-consumes established selections as scoped blocks. It performs no source-level
-condition evaluation or checking of inactive statements.
+by declaration, variadic arity, and concrete generic arguments. Interface
+calls retain the bound chosen during template checking. For generated tuple
+comparisons the checker requests concrete element equality implementations.
+The instance table maps their checked arguments to verified function IDs.
+Effect summaries
+propagate operation arguments and variadic arities to the enclosing handler
+so a conditional implementation can be checked per operation use.
+Only concrete bodies of functions that require branch selection are emitted.
+HIR construction emits selected bodies as scoped blocks. It performs no
+source-level condition evaluation or checking of inactive statements.
+
+The frontend evaluates or rejects `compile_error` before lowering. Neither
+HIR nor MIR provides a runtime intrinsic for it. Both verifiers require every
+direct call to have a resolved function or interface target.
 
 The loader recognizes the reserved `std/sys` identity and supplies its interface
 from the same selected LLVM target triple used for compilation. Virtual-module

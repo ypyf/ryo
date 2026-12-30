@@ -526,6 +526,19 @@ std::vector<DiagnosticRecord> collect_monomorphized_mir(MirProgram &program)
                         } else
                             instruction.generic_arguments.emplace_back(argument);
                     }
+                    if (const auto targets = implementation.specialized_methods.find(slot);
+                        targets != implementation.specialized_methods.end()) {
+                        const auto found
+                            = std::ranges::find(targets->second, instruction.generic_arguments,
+                                &InterfaceInstance::Specialization::arguments);
+                        if (found == targets->second.end()) {
+                            diagnostics.emplace_back(source_id, block.id, instruction.span,
+                                "interface call has no checked specialization");
+                            continue;
+                        }
+                        instruction.callee = found->function;
+                        instruction.generic_arguments.clear();
+                    }
                     instruction.interface_call.reset();
                 }
                 if (!instruction.callee.has_value())

@@ -18,14 +18,17 @@ import_item ::= import_name [ "as" identifier ]
 import_name ::= identifier { "." identifier }
 top_decl   ::= [ "pub" ] ( type_decl | function_decl | extern_func_decl | c_export_decl )
              | [ "pub" ] ( const_decl | generic_const_decl | var_decl | let_decl ) ";"
-             | instance_decl | test_decl | compile_if_decl
+             | instance_decl | test_decl | if_decl
 test_decl  ::= "test" [ identifier | string_lit ] block
-compile_if_decl ::= "compile_if" expression declaration_block
+if_decl           ::= "if" expression declaration_block
                     { "else" "if" expression declaration_block }
                     [ "else" declaration_block ]
 declaration_block ::= "{" { import_decl ";" | top_level_item } "}"
 compile_error_call ::= "compile_error" [ "[" type_arg_list "]" ] call_suffix
 ```
+
+A module-level `if` contains declaration blocks. Each reached condition must
+be a compile-time `bool`. See [Conditional compilation](semantic.md#conditional-compilation).
 
 Only `compile_error_call` is permitted as a top-level expression statement.
 Generic arguments and argument count are checked semantically.
@@ -125,7 +128,7 @@ Comments use `//` or `/* ... */`; block comments do not nest.
 Reserved keywords are:
 
 ```text
-import as from pub align type struct enum interface instance for effect error func if compile_if else while break continue switch case test catch
+import as from pub align type struct enum interface instance for effect error func if else while break continue switch case test catch
 return var let true false nil mut const control resume uses Self extern defer noreturn void unknown is
 ```
 
@@ -658,7 +661,6 @@ statement          ::= local_decl ";"
                      | defer_stmt
                      | block
                      | if_stmt
-                     | compile_if_stmt
                      | while_stmt
                      | compile_time_expansion
                      | switch_stmt
@@ -677,8 +679,6 @@ assign_op          ::= "=" | "+=" | "-=" | "*=" | "/=" | "%="
                      | "&=" | "|=" | "^=" | "<<=" | ">>="
 if_stmt            ::= "if" expression [ "case" enum_pattern ] block
                        [ "else" ( if_stmt | block ) ]
-compile_if_stmt    ::= "compile_if" expression block
-                       { "else" "if" expression block } [ "else" block ]
 while_stmt         ::= "while" expression block
 compile_time_expansion ::= "..." expression "|" expansion_binding "|" block
 expansion_binding  ::= identifier | "_"
@@ -690,6 +690,11 @@ enum_pattern       ::= enum_variant_ref
 enum_variant_ref   ::= ( named_type | self_type ) "." identifier | identifier
 type_pattern       ::= type_expr
 ```
+
+The syntax of `if`, `while`, and `switch` is independent of whether the
+controlling expression is constant.
+The [conditional compilation rules](semantic.md#conditional-compilation)
+determine which branches receive semantic checking.
 
 `name := expression` declares a local mutable variable with an inferred type.
 It is not permitted at module scope. `var` declares a mutable variable with
@@ -716,7 +721,7 @@ checked. Type patterns are available through `is`, not as switch cases.
 Within an enum payload pattern, `_` denotes the ignore pattern; every other
 identifier denotes a payload binding.
 Switch selection and case validity are defined in
-[Compile-time type predicates](semantic.md#compile-time-type-predicates) and
+[Conditional compilation](semantic.md#conditional-compilation) and
 [Generic Constants](generic-constants.md#specialization-and-selected-branches).
 
 `compile_time_expansion` is a statement that expands a tuple body once per

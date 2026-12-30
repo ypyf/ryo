@@ -1,4 +1,4 @@
-compile_if true { func main() { missing(); } }
+if true { func main() { missing(); } }
 
 // RUN: compile
 // EXIT: 1

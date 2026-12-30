@@ -16,7 +16,7 @@ func default_create_mode() ffi.c_uint {
         | u32(FilePermission.OtherRead) | u32(FilePermission.OtherWrite));
 }
 
-compile_if sys.target.os == "linux" {
+if sys.target.os == "linux" {
     type OpenFlag(i32) enum {
         ReadOnly = 0,
         WriteOnly = 1,

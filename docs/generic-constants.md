@@ -161,8 +161,10 @@ function values, dynamic allocation, and mutable slice backing are not added.
 ## Specialization and selected branches
 
 After generic arguments become concrete, the compiler checks only the selected
-branches of the evaluation body. This is a specialization rule specific to
-generic constants; ordinary function branch checking is unchanged.
+branches of the evaluation body. Ordinary functions use the same selection
+rules for [constant conditions and switches](semantic.md#conditional-compilation).
+Ordinary functions retain runtime control flow when an expression depends on
+runtime values.
 
 All source must be lexically and grammatically valid. Declaration headers and
 generic signatures must also be valid. Body name resolution, member lookup,
@@ -174,7 +176,7 @@ Each reached condition or scrutinee is checked before it is evaluated. Its
 value selects the branch whose body is checked and executed. `switch` and
 `if case` use enum patterns for enum values; a `switch` may use one `_` case as
 a fallback wherever it appears. Explicit matching cases take precedence.
-Without a fallback, enum switches remain exhaustive. Only the selected arm's
+The selected enum variant must be covered. Only the selected arm's
 statements are checked. Pattern bindings exist only in their matching branch.
 
 [Type predicates](semantic.md#compile-time-type-predicates) can select a branch

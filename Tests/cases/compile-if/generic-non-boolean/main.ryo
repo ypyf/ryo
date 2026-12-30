@@ -1,4 +1,4 @@
-func invalid[N: usize]() { compile_if N {} }
+func invalid[N: usize]() { if N {} }
 func main() {}
 
 // RUN: compile

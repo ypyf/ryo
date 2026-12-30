@@ -1,12 +1,14 @@
 # Conditional Compilation
 
-The semantics of `compile_if` are defined in
-[Language Semantics](semantic.md#conditional-compilation).
+All control structures follow the same
+[selection rule](semantic.md#general-rule-for-control-structures).
+The compiler parses every branch, checks the code retained by compile-time
+selection, and preserves any decisions that depend on runtime values.
 
 ```ryo
 import "std/sys";
 
-compile_if sys.target.os == "linux" {
+if sys.target.os == "linux" {
     func platform_initialize() { linux_initialize(); }
 } else if sys.target.os == "windows" {
     func platform_initialize() { win32_initialize(); }
@@ -17,8 +19,45 @@ compile_if sys.target.os == "linux" {
 }
 ```
 
-The initialization functions in this example are supplied by the selected
-platform implementation. Function declarations use Ryo's existing `func` keyword.
+At module scope, each reached condition must be a compile-time `bool`.
+Only the selected platform implementation supplies declarations.
+
+In a function, constant and runtime conditions can occur in the same chain.
+
+```ryo
+func choose[N: usize](flag: bool) i32 {
+    if N == 0 {
+        compile_error("N must be positive");
+    } else if 1 + 2 == 4 {
+        return unavailable();
+    } else if flag {
+        return 1;
+    } else {
+        return 2;
+    }
+}
+```
+
+For `choose[1]`, only the runtime test of `flag` remains. The discarded call
+to `unavailable` needs no declaration. Instantiating `choose[0]` reports
+`N must be positive` during semantic checking.
+
+A constant-false loop and unselected case bodies need only parse.
+
+```ryo
+func width[N: usize]() usize {
+    while N == 0 { unavailable(); }
+    switch N {
+        case 1: return 8;
+        case 2: return 16;
+        case _: compile_error("unsupported width");
+    }
+}
+```
+
+For `width[2]`, the loop disappears and the function returns `16`.
+For `width[3]`, the selected fallback reports `unsupported width`.
+A loop with a constant-true condition still executes at runtime.
 
 ## Compilation environment
 

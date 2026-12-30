@@ -4,7 +4,7 @@ import "std/limits";
 import "std/ffi";
 import "std/sys";
 
-compile_if sys.target.os == "windows" {
+if sys.target.os == "windows" {
     type FileTime extern "C" struct { low: u32, high: u32 }
     extern "C" func windows_system_time(value: *FileTime)
         as "GetSystemTimeAsFileTime";

@@ -514,7 +514,7 @@ from the selected project root.
 The module system defines source organization and name resolution. Native
 project tables separately list compile and link inputs; the compiler does not
 define package registries, automatic dependency lookup, version selection,
-conditional compilation, or separate compiled Ryo module artifacts.
+or separate compiled Ryo module artifacts.
 
 ## Native dependencies
 
@@ -561,7 +561,7 @@ version resolution, or package download. See
 
 ## Conditional and virtual modules
 
-Module-level `compile_if` branches contribute imports and declarations only
+Module-level `if` branches contribute imports and declarations only
 when selected. The compiler evaluates their conditions with the semantic
 constant evaluator before loading newly selected imports. Inactive imports
 have no filesystem requirements and introduce no module dependency edges.

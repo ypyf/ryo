@@ -1156,11 +1156,11 @@ CompileResult compile_driver(const CompileOptions &options)
                     module_bindings.emplace(&import, found->second);
     };
     bool sys_module_loaded = false;
-    struct PendingCompileIf {
+    struct PendingIf {
         std::size_t file;
-        CompileIfDecl syntax;
+        IfDecl syntax;
     };
-    std::vector<PendingCompileIf> pending_compile_ifs;
+    std::vector<PendingIf> pending_conditions;
     while (true) {
         const auto module = std::find_if(module_directories.begin(), module_directories.end(),
             [&](const auto &entry) { return !scanned_modules.contains(entry.first); });
@@ -1173,12 +1173,12 @@ CompileResult compile_driver(const CompileOptions &options)
                 source_texts.push_back(std::make_shared<const std::string>(""));
                 sys_module_loaded = true;
             }
-            if (!result.diagnostics.empty() || pending_compile_ifs.empty())
+            if (!result.diagnostics.empty() || pending_conditions.empty())
                 break;
             rebuild_module_bindings();
-            std::vector<std::pair<std::size_t, const CompileIfDecl *>> conditions;
-            conditions.reserve(pending_compile_ifs.size());
-            for (const auto &pending : pending_compile_ifs)
+            std::vector<std::pair<std::size_t, const IfDecl *>> conditions;
+            conditions.reserve(pending_conditions.size());
+            for (const auto &pending : pending_conditions)
                 conditions.emplace_back(pending.file, &pending.syntax);
             TypeChecker checker(parsed_files, module_bindings, options.test_mode,
                 c_target.isOSWindows(),
@@ -1186,9 +1186,9 @@ CompileResult compile_driver(const CompileOptions &options)
                 options.constant_limits, compile_target.pointer_width);
             auto selection = checker.select_compile_conditions(conditions);
             bool progress = false;
-            std::vector<PendingCompileIf> remaining;
-            for (std::size_t index = 0; index < pending_compile_ifs.size(); ++index) {
-                auto pending = std::move(pending_compile_ifs[index]);
+            std::vector<PendingIf> remaining;
+            for (std::size_t index = 0; index < pending_conditions.size(); ++index) {
+                auto pending = std::move(pending_conditions[index]);
                 if (!selection.selections[index]) {
                     remaining.push_back(std::move(pending));
                     continue;
@@ -1219,12 +1219,12 @@ CompileResult compile_driver(const CompileOptions &options)
                 source.tests.insert(source.tests.end(), branch->tests.begin(), branch->tests.end());
                 source.compile_errors.insert(source.compile_errors.end(),
                     branch->compile_errors.begin(), branch->compile_errors.end());
-                for (const auto &nested : branch->compile_ifs)
+                for (const auto &nested : branch->conditional_declarations)
                     remaining.push_back({ pending.file, nested });
                 register_imports(source, files[pending.file], source_texts[pending.file],
                     source.module_path, first_import);
             }
-            pending_compile_ifs = std::move(remaining);
+            pending_conditions = std::move(remaining);
             if (!progress) {
                 for (const auto &diagnostic : selection.diagnostics)
                     result.diagnostics.push_back(
@@ -1281,8 +1281,8 @@ CompileResult compile_driver(const CompileOptions &options)
         }
         for (auto &[source, text] : parsed_module_files) {
             source.file_index = parsed_files.size();
-            for (const auto &conditional : source.compile_ifs)
-                pending_compile_ifs.push_back({ source.file_index, conditional });
+            for (const auto &conditional : source.conditional_declarations)
+                pending_conditions.push_back({ source.file_index, conditional });
             parsed_files.push_back(std::move(source));
             source_texts.push_back(std::move(text));
         }

@@ -7,7 +7,7 @@ import sys
 import tempfile
 
 ryo = Path(sys.argv[1]).resolve()
-with tempfile.TemporaryDirectory(prefix='ryo-compile-if-target-') as temporary:
+with tempfile.TemporaryDirectory(prefix='ryo-conditional-target-') as temporary:
     root = Path(temporary)
     project = root / 'project'
     project.mkdir()
@@ -55,7 +55,7 @@ with tempfile.TemporaryDirectory(prefix='ryo-compile-if-target-') as temporary:
         ] + [f'sys.target.pointer_width == {width}'])
         result = compile_source(
             'import "std/sys";\n'
-            f'compile_if {condition} {{\n'
+            f'if {condition} {{\n'
             '    func main() { target_matched(); }\n'
             '} else { func main() { target_mismatch(); } }\n',
             triple, equals=index % 2 == 0)
@@ -67,7 +67,7 @@ with tempfile.TemporaryDirectory(prefix='ryo-compile-if-target-') as temporary:
                    'aarch64-apple-macosx15.0'):
         result = compile_source(
             'import { target } from "std/sys";\n'
-            'compile_if target.pointer_width == 64 { func main() {} }\n'
+            'if target.pointer_width == 64 { func main() {} }\n'
             'else { import "unavailable"; }\n', triple)
         assert result.returncode == 0, (triple, result.stderr)
         ir = output.read_text()
@@ -83,7 +83,7 @@ with tempfile.TemporaryDirectory(prefix='ryo-compile-if-target-') as temporary:
     baseline = set(re.findall(r'^declare .*', output.read_text(), re.MULTILINE))
     result = compile_source(
         'import "std/sys" as environment;\n'
-        'compile_if environment.target.pointer_width == 64 { func main() {} }\n'
+        'if environment.target.pointer_width == 64 { func main() {} }\n'
         'else { import "unavailable"; }\n', executable=isolated)
     assert result.returncode == 0, result.stderr
     ir = output.read_text()

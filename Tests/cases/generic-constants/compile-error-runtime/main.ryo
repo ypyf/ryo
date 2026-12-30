@@ -1,4 +1,24 @@
-func main() { compile_error("runtime"); }
+func check(flag: bool) {
+    if true {
+        let invalid = flag && compile_error("runtime operand");
+    }
+    while flag { compile_error("runtime loop"); }
+    switch flag {
+        case true: if true { compile_error("runtime case"); }
+        case false: {}
+    }
+    if flag {
+        compile_error("runtime branch");
+    } else if true {
+        compile_error("runtime fallback");
+    }
+}
+func main() {
+    compile_error("ordinary function body");
+    check(false);
+}
 // RUN: run
 // EXIT: 1
+// DIAGNOSTIC-COUNT: 6
 // STDERR-CONTAINS: "compile_error requires a constant-evaluation context"
+// STDERR-REGEX: "main.ryo:3:[0-9]+: compile_error requires a constant-evaluation context"

@@ -1,10 +1,10 @@
 import "std/testing";
 func select[B: bool]() i32 {
-    compile_if B { return 1; } else { return 2; }
+    if B { return 1; } else { return 2; }
 }
 func wrapper[B: bool]() i32 { return select[B](); }
 func typed[T](value: T) i32 {
-    compile_if T is i32 { return value; } else { return 3; }
+    if T is i32 { return value; } else { return 3; }
 }
 test "generic branches" {
     testing.expect(typed(i32(7)) == 7);
@@ -16,19 +16,51 @@ test "generic branches" {
 }
 
 func width[N: usize]() i32 {
-    compile_if N == 0 { return 10; } else if N == 1 { return 20; } else { return 30; }
+    if N == 0 { return 10; } else if N == 1 { return 20; } else { return 30; }
 }
 
 func constant_parameter(const enabled: bool) i32 {
-    compile_if enabled { return 43; } else { return 47; }
+    if enabled { return 43; } else { return 47; }
+}
+
+const is_two(n: usize): bool = n == 2;
+func pair[N: usize](items: [N]u8) u8 {
+    if is_two(N) && items.len == 2 { return items[1]; }
+    else { compile_error("expected two items"); }
 }
 
 test "integer and implicit constant parameter instances" {
+    testing.expect_eq(u8(9), pair([2]u8{4, 9}));
     testing.expect(width[0]() == 10);
     testing.expect(width[1]() == 20);
     testing.expect(width[2]() == 30);
     testing.expect(constant_parameter(true) == 43);
     testing.expect(constant_parameter(false) == 47);
+}
+
+func choose[N: usize]() i32 {
+    while N == 0 { missing(); }
+    switch N {
+        case _: return 30;
+        case 1: return 10;
+        case 2: return 20;
+        case 3: missing();
+    }
+}
+
+func by_label[N: usize]() i32 {
+    switch usize(2) {
+        case N: return 2;
+        case _: return 0;
+    }
+}
+
+test "loop and switch selection use the instance arguments" {
+    testing.expect_eq(10, choose[1]());
+    testing.expect_eq(20, choose[2]());
+    testing.expect_eq(30, choose[4]());
+    testing.expect_eq(0, by_label[1]());
+    testing.expect_eq(2, by_label[2]());
 }
 
 // RUN: test --opt-level=0

@@ -132,7 +132,6 @@ struct CharacterValue {
 {
     constexpr std::array keywords {
         "import",
-        "compile_if",
         "as",
         "from",
         "pub",
