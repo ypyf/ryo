@@ -1,0 +1,6 @@
+func invalid(value: i32, value: i32) {}
+test {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "duplicate function parameter `value`"

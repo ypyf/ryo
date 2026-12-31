@@ -199,7 +199,7 @@ whose storage remains live for the entire native use.
 ## Function pointers and callbacks
 
 ```ryo
-type Callback = extern "C" func(ffi.c_int, *ffi.c_void) ffi.c_int;
+type Callback = extern "C" func(value: ffi.c_int, data: *ffi.c_void) ffi.c_int;
 extern "C" func invoke(callback: Callback, data: *ffi.c_void) ffi.c_int;
 
 export "C" func add(value: ffi.c_int, data: *ffi.c_void) ffi.c_int as "ryo_add" {

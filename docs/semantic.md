@@ -157,6 +157,11 @@ calling behavior, including any inferred effect requirements. Function values
 do not capture a handler. See [External Functions](external-functions.md) for
 native callback and ABI rules.
 
+In ordinary and C function types, optional parameter names serve only as
+documentation. They introduce no bindings and have no effect on type identity
+or ABI compatibility. Calls remain positional. Function declarations still
+require distinct parameter names.
+
 ## Type queries
 
 `typeof(expression)` denotes the static type of an expression, while

@@ -1244,6 +1244,14 @@ private:
         return result;
     }
 
+    std::optional<TypeExpr> parse_function_type_parameter()
+    {
+        // A function type's optional parameter name introduces no binding.
+        if (is_value_name_token(current()) && at_next(":"))
+            position_ += 2;
+        return parse_type();
+    }
+
     std::optional<TypeExpr> parse_type(bool allow_omitted_length = false, bool type_pattern = false)
     {
         const auto start = current();
@@ -1270,7 +1278,7 @@ private:
             TypeExpr type;
             type.kind = TypeExpr::Kind::Function;
             while (!at(")") && !at_end()) {
-                auto parameter = parse_type();
+                auto parameter = parse_function_type_parameter();
                 if (!parameter)
                     return std::nullopt;
                 GenericArgumentSyntax argument;
@@ -1315,7 +1323,7 @@ private:
                     type.c_variadic = true;
                     break;
                 }
-                auto parameter = parse_type();
+                auto parameter = parse_function_type_parameter();
                 if (!parameter)
                     return std::nullopt;
                 GenericArgumentSyntax argument;

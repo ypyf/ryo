@@ -1,0 +1,22 @@
+import "std/testing";
+
+type Pair[T] = func(value: T, value: T) T;
+let flag: bool = true;
+type Select = func(flag: i32, typeof(flag)) i32;
+
+func add(left: i32, right: i32) i32 { return left + right; }
+func select_value(value: i32, enabled: bool) i32 {
+    if enabled { return value; }
+    return 0;
+}
+
+test "repeated parameter names do not affect function type identity" {
+    let pair: Pair[i32] = add;
+    let unnamed: func(i32, i32) i32 = pair;
+    testing.expect_eq(7, unnamed(3, 4));
+}
+
+test "a parameter name does not shadow an outer binding in the next type" {
+    let choose: Select = select_value;
+    testing.expect_eq(5, choose(5, true));
+}

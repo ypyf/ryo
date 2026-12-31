@@ -219,13 +219,20 @@ tuple_type     ::= "()" | "(" type_expr "," [ type_expr { "," type_expr } [ "," 
 grouped_type   ::= "(" type_expr ")"
 anonymous_struct_type ::= "struct" "{" [ anonymous_field_decl { "," anonymous_field_decl } [ "," ] ] "}"
 anonymous_field_decl ::= identifier ":" type_expr
-function_type  ::= "func" "(" [ type_list ] ")" [ return_type ]
+function_type  ::= "func" "(" [ callable_type_parameters [ "," ] ] ")" [ return_type ]
                    [ "uses" effect_set ]
-c_function_type ::= "extern" '"C"' "func" "(" [ c_type_list ] ")" [ return_type ]
-c_type_list     ::= type_expr { "," type_expr } [ "," [ "..." ] ]
+c_function_type ::= "extern" '"C"' "func" "(" [ callable_type_parameters [ "," [ "..." ] ] ] ")"
+                    [ return_type ]
+callable_type_parameters ::= callable_type_parameter { "," callable_type_parameter }
+callable_type_parameter ::= [ identifier ":" ] type_expr
 type_arg_list  ::= generic_argument { "," generic_argument }
 generic_argument ::= [ "..." ] ( type_expr | expression )
 ```
+
+In ordinary and C function types, each fixed parameter may independently
+include a name followed by `:`. Named and unnamed parameters may be mixed,
+as in `func(index: usize, bool) u8`. Names may repeat. The C variadic marker
+`...` remains unnamed and must come last.
 
 `unknown` is accepted only in `type Name unknown;`, not in a type expression.
 `void` accepts no type arguments.
@@ -438,7 +445,6 @@ result_type     ::= named_type | pointer_type | slice_type | array_type | tuple_
 effect_name     ::= named_type
 effect_set      ::= "{" [ effect_item { "," effect_item } ] "}"
 effect_item     ::= effect_name | ".." identifier
-type_list       ::= type_expr { "," type_expr }
 function_type_params ::= "[" function_type_parameter { "," function_type_parameter } [ "," ] "]"
 function_type_parameter ::= type_parameter
 ```
@@ -551,8 +557,7 @@ for row meaning, omitted-bound inference and handler result inference.
 
 Explicit C records, incomplete types, native function pointers, `extern "C"`
 imports and `export "C"` definitions are specified in
-[C Interoperability](c-interop.md). Native function pointer parameter lists
-contain types, without parameter names. Explicit C signatures do not accept
+[C Interoperability](c-interop.md). Explicit C signatures do not accept
 `uses`. C exports require a fixed arity. The optional `pub` precedes `export "C"`
 and controls only Ryo module visibility. C record construction keeps the
 existing `Color{r: 230, g: 41, b: 55, a: 255}` form.
