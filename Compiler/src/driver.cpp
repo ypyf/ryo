@@ -1209,24 +1209,26 @@ CompileResult compile_driver(const CompileOptions &options)
                 result.diagnostics.push_back(error("cannot read source file", file));
                 continue;
             }
-            std::ostringstream contents;
-            contents << input.rdbuf();
-            auto source_text = std::make_shared<const std::string>(contents.str());
-            const auto lexed = Lexer::lex(contents.str());
+            // Read once and let both diagnostics and the lexer share the same
+            // immutable source buffer. The previous stream-to-string path
+            // materialized the complete file twice before lexing.
+            auto contents = std::make_shared<const std::string>(
+                std::istreambuf_iterator<char> { input }, std::istreambuf_iterator<char> { });
+            const auto lexed = Lexer::lex(*contents);
             for (const auto &diagnostic : lexed.diagnostics)
-                result.diagnostics.push_back(attach_source(diagnostic, file, source_text));
+                result.diagnostics.push_back(attach_source(diagnostic, file, contents));
             if (!lexed.diagnostics.empty())
                 continue;
             auto parsed = parse(lexed.tokens);
             for (const auto &diagnostic : parsed.diagnostics)
-                result.diagnostics.push_back(attach_source(diagnostic, file, source_text));
+                result.diagnostics.push_back(attach_source(diagnostic, file, contents));
             if (!parsed.source.has_value())
                 continue;
             parsed.source->module_path = module_key;
             parsed.source->is_root_module = module_key.empty();
             files.push_back(file);
-            register_imports(*parsed.source, file, source_text, module_key);
-            parsed_module_files.emplace_back(std::move(*parsed.source), std::move(source_text));
+            register_imports(*parsed.source, file, contents, module_key);
+            parsed_module_files.emplace_back(std::move(*parsed.source), std::move(contents));
         }
         for (auto &[source, text] : parsed_module_files) {
             source.file_index = parsed_files.size();

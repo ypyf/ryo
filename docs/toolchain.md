@@ -52,7 +52,7 @@ discard local names while preserving linkage names and requested debug data.
    pipeline for its optimization level. Run explicit mem2reg only at O0.
    Optimized pipelines already perform SROA and promotion.
 4. Collect diagnostics and results in partition order. For executable builds,
-   emit each object on its worker using the same target machine. For single
+   emit each object on the worker using the same target machine. For single
    object output, link the optimized bitcode in one context and verify the
    combined module before emission. Textual LLVM output bypasses partitioning.
 

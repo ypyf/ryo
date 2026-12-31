@@ -181,6 +181,10 @@ struct CharacterValue {
 LexResult Lexer::lex(std::string_view source)
 {
     LexResult result;
+    // Most source characters belong to a token. Reserving from the input
+    // size avoids repeated growth and relocation of Token's owned spellings
+    // on large modules while keeping the estimate small for tiny files.
+    result.tokens.reserve(source.size() / 3 + 8);
     std::size_t position = 0;
     std::size_t line = 1;
     std::size_t column = 1;

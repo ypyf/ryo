@@ -4508,33 +4508,40 @@ void analyze_mir_continuations(MirProgram &program)
                         indirect_effects[function.id].emplace(instruction.id, std::move(effects));
                 }
     }
+    std::unordered_map<FunctionId, std::vector<FunctionId>> callers;
     std::unordered_set<FunctionId> suspending_functions;
-    for (const auto &function : program.functions)
+    for (const auto &function : program.functions) {
+        if (indirect_effects.contains(function.id))
+            suspending_functions.insert(function.id);
         for (const auto &block : function.blocks)
-            for (const auto &instruction : block.instructions)
-                if (indirect_effects[function.id].contains(instruction.id)
-                    || instruction.opcode == MirOpcode::Perform
+            for (const auto &instruction : block.instructions) {
+                if (instruction.opcode == MirOpcode::Call && instruction.callee)
+                    callers[*instruction.callee].push_back(function.id);
+                if (instruction.opcode == MirOpcode::Perform
                     || instruction.opcode == MirOpcode::Resume
                     || (instruction.opcode == MirOpcode::HandleBegin
                         && !instruction.handler_bindings.empty()))
                     suspending_functions.insert(function.id);
-    bool functions_changed = true;
-    while (functions_changed) {
-        functions_changed = false;
-        for (auto &function : program.functions) {
-            if (suspending_functions.contains(function.id))
-                continue;
-            for (const auto &block : function.blocks)
-                for (const auto &instruction : block.instructions)
-                    if (instruction.opcode == MirOpcode::Call && instruction.callee.has_value()
-                        && suspending_functions.contains(*instruction.callee)) {
-                        const auto callee = functions.find(*instruction.callee);
-                        if (callee != functions.end()
-                            && has_suspending_effects(program.types, callee->second->effect_bounds))
-                            functions_changed |= suspending_functions.insert(function.id).second;
-                    }
-        }
+            }
     }
+    // A suspension crosses a call only when it escapes the callee's effect
+    // boundary. Persistent storage is required all the way up the call chain.
+    const auto propagate = [&](std::unordered_set<FunctionId> &marked, auto escapes) {
+        std::vector<FunctionId> pending(marked.begin(), marked.end());
+        while (!pending.empty()) {
+            const auto id = pending.back();
+            pending.pop_back();
+            const auto found = callers.find(id);
+            if (found == callers.end() || !escapes(id))
+                continue;
+            for (const auto caller : found->second)
+                if (marked.insert(caller).second)
+                    pending.push_back(caller);
+        }
+    };
+    propagate(suspending_functions, [&](FunctionId id) {
+        return has_suspending_effects(program.types, functions.at(id)->effect_bounds);
+    });
     std::unordered_set<FunctionId> persistent_continuations;
     std::unordered_set<FunctionId> control_handlers;
     for (const auto &function : program.functions)
@@ -4585,22 +4592,7 @@ void analyze_mir_continuations(MirProgram &program)
             }
         }
     }
-    functions_changed = true;
-    while (functions_changed) {
-        functions_changed = false;
-        for (const auto &function : program.functions) {
-            if (persistent_continuations.contains(function.id))
-                continue;
-            for (const auto &block : function.blocks) {
-                for (const auto &instruction : block.instructions) {
-                    if (instruction.opcode == MirOpcode::Call && instruction.callee
-                        && persistent_continuations.contains(*instruction.callee)) {
-                        functions_changed |= persistent_continuations.insert(function.id).second;
-                    }
-                }
-            }
-        }
-    }
+    propagate(persistent_continuations, [](FunctionId) { return true; });
     for (auto &function : program.functions) {
         function.has_continuation = suspending_functions.contains(function.id);
         function.requires_persistent_continuation = persistent_continuations.contains(function.id);
@@ -4692,6 +4684,10 @@ void analyze_mir_continuations(MirProgram &program)
                 break;
             }
         }
+        // Handle boundaries are normalized even in synchronous functions.
+        // Only suspension points need resume blocks and frame liveness.
+        if (!function.has_continuation)
+            continue;
         std::unordered_map<NodeId, BlockId> resume_blocks;
         for (std::size_t block_index = 0; block_index < function.blocks.size(); ++block_index) {
             auto &block = function.blocks[block_index];
@@ -4907,9 +4903,8 @@ void analyze_mir_continuations(MirProgram &program)
             for (const auto &block : function.blocks)
                 for (const auto &instruction : block.instructions)
                     if (instruction.opcode == MirOpcode::Call && instruction.callee.has_value()) {
-                        const auto callee = std::ranges::find(
-                            program.functions, *instruction.callee, &MirFunction::id);
-                        if (callee != program.functions.end() && callee->requires_effect_context)
+                        const auto callee = functions.find(*instruction.callee);
+                        if (callee != functions.end() && callee->second->requires_effect_context)
                             context_changed |= function.requires_effect_context = true;
                     }
         }
@@ -4994,7 +4989,17 @@ MirVerificationResult verify_one_shot_continuations(const MirProgram &program)
 
 MirVerificationResult MirVerifier::verify(const MirProgram &program)
 {
-    auto types = program.types;
+    // Verification is read-only for the published MIR type graph in the
+    // common case.  Keep that graph shared and defer the expensive deep copy
+    // needed by generic constraint substitution until a verifier actually
+    // encounters such a constraint or call.
+    const auto &types = program.types;
+    std::optional<HIRTypeTable> mutable_types;
+    const auto ensure_mutable_types = [&]() -> HIRTypeTable & {
+        if (!mutable_types)
+            mutable_types.emplace(program.types);
+        return *mutable_types;
+    };
     MirVerificationResult result;
     std::unordered_map<FunctionId, const MirFunction *> functions;
     functions.reserve(program.functions.size());
@@ -5679,14 +5684,16 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                 && type.declaration_kind == TypeDecl::Kind::NewType && !type.underlying.has_value()
                 && type.layout.has_value() && type.layout->scalar_boolean;
         };
-        ConstraintEvaluator evaluator(types, &program.instances);
+        std::optional<ConstraintEvaluator> evaluator;
         std::unordered_map<TypeId, std::size_t> failed_computations;
         for (const auto &obligation : type_queries(function.constraints)) {
             if (obligation.origins.empty() || obligation.any_type_operand([&](TypeId id) {
                     return id >= program.types.records.size();
                 }))
                 continue;
-            const auto result_state = evaluator.evaluate(obligation);
+            if (!evaluator)
+                evaluator.emplace(ensure_mutable_types(), &program.instances);
+            const auto result_state = evaluator->evaluate(obligation);
             const auto failure
                 = result_state.failure() ? result_state.failure()->failed_common : std::nullopt;
             if (failure) {
@@ -5874,7 +5881,7 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
             for (std::size_t index = 0;
                 index < std::min(callee.generic_parameters.size(), arguments.size()); ++index)
                 bindings.bind(callee.generic_parameters[index].symbol, arguments[index]);
-            return TypeSubstitution(types, bindings).apply(type);
+            return TypeSubstitution(ensure_mutable_types(), bindings).apply(type);
         };
         const auto validate_value_type
             = [&](FunctionId owner, BlockId block, SourceSpan span, ValueId value, TypeId expected,
