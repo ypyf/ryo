@@ -1,0 +1,13 @@
+type Phantom[K, V] struct {
+    func identity(value: K) K { return value; }
+}
+
+func main() {
+    let key: i32 = 1;
+    let value = Phantom.identity(key);
+}
+
+// RUN: compile
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 1
+// STDERR-CONTAINS: "cannot infer owner generic arguments for `Phantom`: undetermined parameters `V`"

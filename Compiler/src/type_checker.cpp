@@ -1241,6 +1241,7 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_value_syntax(con
         auto saved_types = std::move(solved_expression_types_);
         auto saved_arguments = std::move(solved_call_arguments_);
         auto saved_method_arguments = std::move(solved_method_arguments_);
+        auto saved_method_owner_arguments = std::move(solved_method_owner_arguments_);
         ++constant_context_depth_;
         auto base = infer_expression(operand);
         --constant_context_depth_;
@@ -1248,6 +1249,7 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_value_syntax(con
         solved_expression_types_ = std::move(saved_types);
         solved_call_arguments_ = std::move(saved_arguments);
         solved_method_arguments_ = std::move(saved_method_arguments);
+        solved_method_owner_arguments_ = std::move(saved_method_owner_arguments);
         if (!base)
             return std::nullopt;
         auto type = resolve_alias(*base);
@@ -3001,9 +3003,10 @@ void TypeChecker::bind_type_syntax()
                                 owner->arguments.emplace_back(type_table_.intern(argument));
                             } else {
                                 auto argument = ConstantExpression::parameter_value(parameter);
-                                if (generic.kind == GenericParameter::Kind::String)
+                                if (generic.kind == GenericParameter::Kind::String) {
                                     argument.string_type = true;
-                                else if (generic.kind == GenericParameter::Kind::Integer
+                                    argument.result_type = generic.constant_type;
+                                } else if (generic.kind == GenericParameter::Kind::Integer
                                     && generic.constant_type)
                                     argument.integer_type = constant_integer_type(
                                         type_table_.records[*generic.constant_type]);
@@ -5016,6 +5019,7 @@ void TypeChecker::validate_function_bodies()
         solved_expression_types_.clear();
         solved_call_arguments_.clear();
         solved_method_arguments_.clear();
+        solved_method_owner_arguments_.clear();
 
         const auto conditional_count = conditional_functions_.size();
         const auto instance_count = function_instances_.size();
@@ -5222,6 +5226,7 @@ void TypeChecker::check_function_instances(const CheckedExpressions &baseline)
         solved_expression_types_.clear();
         solved_call_arguments_.clear();
         solved_method_arguments_.clear();
+        solved_method_owner_arguments_.clear();
         // Membership is instance-specific. Keep origins from earlier instances
         // for diagnostics against the declaration's inferred interface bound.
         direct_effects_[function].uses.clear();
@@ -5513,6 +5518,7 @@ std::optional<HIRType> TypeChecker::check_global(const VarRef &global)
     auto saved_types = std::move(solved_expression_types_);
     auto saved_calls = std::move(solved_call_arguments_);
     auto saved_methods = std::move(solved_method_arguments_);
+    auto saved_method_owner_arguments = std::move(solved_method_owner_arguments_);
     const auto saved_depth = std::exchange(expression_depth_, 0);
     const auto saved_span = active_span_;
     active_span_ = source->span;
@@ -5538,6 +5544,7 @@ std::optional<HIRType> TypeChecker::check_global(const VarRef &global)
     solved_expression_types_ = std::move(saved_types);
     solved_call_arguments_ = std::move(saved_calls);
     solved_method_arguments_ = std::move(saved_methods);
+    solved_method_owner_arguments_ = std::move(saved_method_owner_arguments);
     expression_depth_ = saved_depth;
     active_span_ = saved_span;
     return type;
@@ -5964,6 +5971,7 @@ void TypeChecker::check_statement(const Stmt &statement)
         auto outer_selector_resolutions = std::move(selector_resolutions_);
         auto outer_call_arguments = std::move(solved_call_arguments_);
         auto outer_method_arguments = std::move(solved_method_arguments_);
+        auto outer_method_owner_arguments = std::move(solved_method_owner_arguments_);
         auto outer_generic_arguments = std::move(checked_generic_arguments_);
         const auto outer_expression_depth = std::exchange(expression_depth_, 0);
         std::vector<CheckedCompileTimeExpansionIteration> iterations;
@@ -5974,6 +5982,7 @@ void TypeChecker::check_statement(const Stmt &statement)
             selector_resolutions_.clear();
             solved_call_arguments_.clear();
             solved_method_arguments_.clear();
+            solved_method_owner_arguments_.clear();
             checked_generic_arguments_ = outer_generic_arguments;
             expression_depth_ = 0;
             scopes_.emplace_back();
@@ -6001,6 +6010,7 @@ void TypeChecker::check_statement(const Stmt &statement)
         selector_resolutions_ = std::move(outer_selector_resolutions);
         solved_call_arguments_ = std::move(outer_call_arguments);
         solved_method_arguments_ = std::move(outer_method_arguments);
+        solved_method_owner_arguments_ = std::move(outer_method_owner_arguments);
         checked_generic_arguments_ = std::move(outer_generic_arguments);
         expression_depth_ = outer_expression_depth;
         break;
@@ -6617,6 +6627,7 @@ public:
         const auto default_integer = from_type(checker_.builtin_type(
             checker_.default_integer_type_, checker_.default_integer_type_->name));
         auto solution = solver_.solve_constraints(solver_.unify(), default_integer, false);
+        bool owner_context_applied = owner_defaults_.empty();
         std::unordered_set<const Expr *> expanded_member_accesses;
         std::unordered_set<const Expr *> expanded_pointer_calls;
         std::unordered_map<const Expr *, std::unordered_set<std::size_t>> expanded_method_bounds;
@@ -6782,13 +6793,19 @@ public:
                             continue;
                         target = *receiver;
                     }
-                    const auto candidates = method.receiver_form
-                        ? checker_.receiver_methods(target, *method.callee)
-                        : checker_.method_candidates(
-                              target, method.callee->value, method.explicit_interface);
-                    if (candidates.size() != 1)
-                        continue;
-                    method.selection = candidates.front();
+                    if (method.type_owned) {
+                        method.selection = checker_.type_owned_method(target, method.callee->value);
+                        if (!method.selection)
+                            continue;
+                    } else {
+                        const auto candidates = method.receiver_form
+                            ? checker_.receiver_methods(target, *method.callee)
+                            : checker_.method_candidates(
+                                  target, method.callee->value, method.explicit_interface);
+                        if (candidates.size() != 1)
+                            continue;
+                        method.selection = candidates.front();
+                    }
                     const auto &signature = method.selection->signature;
                     std::unordered_map<SymbolId, GenericArgument> parameters;
                     std::vector<SymbolId> generic_ids;
@@ -6910,6 +6927,26 @@ public:
                             origin(call->span));
                 }
             }
+            if (!added && !owner_context_applied) {
+                // Signature evidence, including literal defaulting, takes precedence over
+                // the current owner's binding for otherwise undetermined parameters.
+                const auto inferred = solver_.solve_constraints(solution, default_integer);
+                for (const auto &entry : owner_defaults_) {
+                    if (entry.argument.is_type()) {
+                        const auto type = inferred.resolve(entry.argument.type_id());
+                        if (checker_.type_table_.records[type].kind != HIRType::Kind::Inference)
+                            continue;
+                        solver_.equate(type, entry.value.type_id(), origin(entry.span));
+                    } else {
+                        const auto value = inferred.resolve(entry.argument.constant());
+                        if (value.kind != ConstantExpression::Kind::Variable)
+                            continue;
+                        solver_.constants.equate(value, entry.value.constant(), origin(entry.span));
+                    }
+                    added = true;
+                }
+                owner_context_applied = true;
+            }
             if (!added)
                 break;
             solution = solver_.solve_constraints(solver_.unify(), default_integer, false);
@@ -7023,6 +7060,50 @@ public:
             }
             if (arguments.size() == method.arguments.size())
                 checker_.solved_method_arguments_.insert_or_assign(call, std::move(arguments));
+
+            if (method.type_owned && !method.selection->arguments.empty()) {
+                std::vector<GenericArgument> owner_arguments;
+                owner_arguments.reserve(method.selection->arguments.size());
+                bool resolved = true;
+                for (const auto &argument : method.selection->arguments) {
+                    if (const auto *term = std::get_if<TypeId>(&argument.value)) {
+                        const auto type = to_type(solution.resolve(*term));
+                        if (!type) {
+                            resolved = false;
+                            owner_arguments.emplace_back(solution.resolve(*term));
+                            continue;
+                        }
+                        owner_arguments.emplace_back(type->id);
+                    } else {
+                        auto value = solution.resolve(argument.constant());
+                        if (has_inference_variable(value))
+                            resolved = false;
+                        owner_arguments.emplace_back(std::move(value));
+                    }
+                }
+                if (resolved) {
+                    checker_.solved_method_owner_arguments_.insert_or_assign(
+                        call, std::move(owner_arguments));
+                } else if (solution.errors.empty()) {
+                    const auto *owner = checker_.declaration_for(*method.explicit_target);
+                    std::string missing;
+                    for (std::size_t index = 0; index < owner_arguments.size(); ++index) {
+                        const auto &argument = owner_arguments[index];
+                        const bool undetermined = argument.is_type()
+                            ? !to_type(argument.type_id())
+                            : has_inference_variable(argument.constant());
+                        if (!undetermined)
+                            continue;
+                        if (!missing.empty())
+                            missing += ", ";
+                        missing += "`" + owner->parameters[index] + "`";
+                    }
+                    checker_.report(checker_.current_file_,
+                        "cannot infer owner generic arguments for `" + owner->name
+                            + "`: undetermined parameters " + missing,
+                        method.callee->children.front()->span);
+                }
+            }
         }
         std::vector<DiagnosticRecord> errors;
         for (const auto &error : solution.errors) {
@@ -7256,6 +7337,9 @@ private:
         const std::unordered_map<SymbolId, GenericArgument> &parameters = { },
         std::optional<std::size_t> definition_file = std::nullopt)
     {
+        // Inference nodes have identity. Interning their copied record creates a new unknown.
+        if (type.kind == HIRType::Kind::Inference)
+            return type.id;
         const auto id = !definition_file && checker_.current_function_
                 && checker_.current_function_->owner_target()
             ? checker_.resolved_type_id(checker_.bind_self(
@@ -7558,16 +7642,23 @@ private:
         case Expr::Kind::FunctionLiteral:
             break;
         case Expr::Kind::StructLiteral: {
-            const auto found = checker_.types_.find(
-                *checker_.expression_symbol(expression, checker_.current_file_));
-            if (found == checker_.types_.end())
+            const auto self_owner = !expression.qualifier && expression.value == self_type_name
+                    && checker_.current_function_ && checker_.current_function_->owner_target()
+                ? std::optional<HIRType> { checker_.resolve_alias(
+                      checker_.type_of(*checker_.current_function_->owner_target())) }
+                : std::nullopt;
+            const auto *reference = self_owner
+                ? checker_.type_ref(*self_owner)
+                : checker_.lookup_type(expression, checker_.current_file_);
+            if (!reference)
                 break;
-            const auto &declaration = *found->second.declaration;
+            const auto &declaration = *reference->declaration;
             std::unordered_map<SymbolId, GenericArgument> parameters;
             std::vector<GenericArgument> arguments;
             for (std::size_t index = 0; index < declaration.parameters.size(); ++index) {
                 const auto id = checker_.symbols_.parameters.at(&declaration)[index];
-                auto argument = index < expression.generic_arguments.size()
+                auto argument = self_owner ? from_argument(self_owner->arguments[index])
+                    : index < expression.generic_arguments.size()
                     ? supplied_argument(id, expression.generic_arguments[index])
                     : parameter_variable(id);
                 parameters.emplace(id, argument);
@@ -7962,8 +8053,6 @@ private:
                     collect_variant(expression, resolved, *explicit_arguments, actuals, result);
                     return;
                 }
-                if (resolved.self_enum)
-                    return;
                 if (found->declaration->kind == TypeDecl::Kind::Interface) {
                     if (!actuals.empty()) {
                         auto interface = checker_.builtin_type(
@@ -7987,12 +8076,33 @@ private:
                     auto owner_type
                         = checker_.builtin_type(found->declaration, found->declaration->name);
                     owner_type.arguments = checker_.generic_arguments_of(*explicit_arguments);
+                    if (base_syntax.kind == Expr::Kind::Name && base_syntax.value == self_type_name)
+                        owner_type = checker_.type_of(*checker_.current_function_->owner_target());
+                    else if (owner_type.arguments.empty()) {
+                        const auto current_owner = checker_.current_function_
+                                && checker_.current_function_->owner_target()
+                            ? std::optional<HIRType> { checker_.resolve_alias(
+                                  checker_.type_of(*checker_.current_function_->owner_target())) }
+                            : std::nullopt;
+                        const bool same_owner = current_owner
+                            && checker_.declaration_for(*current_owner) == found->declaration;
+                        for (const auto id : checker_.symbols_.parameters.at(found->declaration)) {
+                            auto argument = parameter_variable(id);
+                            if (same_owner)
+                                owner_defaults_.push_back({ argument,
+                                    from_argument(
+                                        current_owner->arguments[owner_type.arguments.size()]),
+                                    expression.span });
+                            owner_type.arguments.push_back(std::move(argument));
+                        }
+                    }
                     methods_.emplace(&expression,
                         MethodCall { .callee = &callee,
                             .call_syntax = &callee_syntax,
                             .actuals = std::move(actuals),
                             .sources = std::move(actual_sources),
                             .result = result,
+                            .type_owned = true,
                             .explicit_target = std::move(owner_type) });
                     return;
                 }
@@ -8124,6 +8234,12 @@ private:
     ConstraintSet constant_requirements_;
     std::unordered_map<const Expr *, TypeId> checked_;
     std::unordered_map<const Expr *, TypeId> nodes_;
+    struct OwnerDefault {
+        GenericArgument argument;
+        GenericArgument value;
+        SourceSpan span;
+    };
+    std::vector<OwnerDefault> owner_defaults_;
     std::vector<std::pair<const Expr *, const TypeDecl *>> enum_constructors_;
     std::unordered_map<const Expr *, TypeId> member_accesses_;
     std::unordered_map<const Expr *, TypeId> indices_;
@@ -8144,6 +8260,7 @@ private:
         std::vector<const Expr *> sources;
         TypeId result = 0;
         bool receiver_form = false;
+        bool type_owned = false;
         std::optional<HIRType> explicit_target = std::nullopt;
         std::optional<HIRType> explicit_interface = std::nullopt;
         std::optional<TypeChecker::MethodSelection> selection = std::nullopt;
@@ -8198,6 +8315,7 @@ std::optional<HIRType> TypeChecker::infer_expression(
         solved_expression_types_.clear();
         solved_call_arguments_.clear();
         solved_method_arguments_.clear();
+        solved_method_owner_arguments_.clear();
         constraint_errors = ExpressionConstraints { *this }.solve(expression, expected);
         if (diagnostics_.size() != previous_diagnostics) {
             --expression_depth_;
@@ -8205,6 +8323,7 @@ std::optional<HIRType> TypeChecker::infer_expression(
             solved_expression_types_.clear();
             solved_call_arguments_.clear();
             solved_method_arguments_.clear();
+            solved_method_owner_arguments_.clear();
             return std::nullopt;
         }
     }
@@ -8228,6 +8347,7 @@ std::optional<HIRType> TypeChecker::infer_expression(
         solved_expression_types_.clear();
         solved_call_arguments_.clear();
         solved_method_arguments_.clear();
+        solved_method_owner_arguments_.clear();
     }
     return result;
 }
@@ -8566,6 +8686,7 @@ std::optional<HIRType> TypeChecker::check_expression(
         auto outer_types = std::move(solved_expression_types_);
         auto outer_calls = std::move(solved_call_arguments_);
         auto outer_methods = std::move(solved_method_arguments_);
+        auto outer_method_owner_arguments = std::move(solved_method_owner_arguments_);
         if (expression.function_uses)
             for (auto &use : *expression.function_uses) {
                 auto effect = resolve_type_syntax(
@@ -8594,6 +8715,7 @@ std::optional<HIRType> TypeChecker::check_expression(
         solved_expression_types_ = std::move(outer_types);
         solved_call_arguments_ = std::move(outer_calls);
         solved_method_arguments_ = std::move(outer_methods);
+        solved_method_owner_arguments_ = std::move(outer_method_owner_arguments);
         inferring_handler_result_ = outer_inference;
         current_loop_ = outer_loop;
         branch_context_ = outer_branch;
@@ -8667,6 +8789,7 @@ std::optional<HIRType> TypeChecker::check_handler_body(
     auto previous_types = std::move(solved_expression_types_);
     auto previous_calls = std::move(solved_call_arguments_);
     auto previous_methods = std::move(solved_method_arguments_);
+    auto previous_method_owner_arguments = std::move(solved_method_owner_arguments_);
     for (std::size_t index = 0; index < body.size(); ++index) {
         const auto &statement = *body[index];
         if (result_type && index + 1 == body.size() && statement.kind == Stmt::Kind::Expression)
@@ -8679,6 +8802,7 @@ std::optional<HIRType> TypeChecker::check_handler_body(
     solved_expression_types_ = std::move(previous_types);
     solved_call_arguments_ = std::move(previous_calls);
     solved_method_arguments_ = std::move(previous_methods);
+    solved_method_owner_arguments_ = std::move(previous_method_owner_arguments);
     if (diagnostics_.changed_since(checkpoint))
         return std::nullopt;
     if (current_function_ && current_function_->is_control
@@ -9823,16 +9947,17 @@ const TypeChecker::SelectorResolution &TypeChecker::resolve_selector(
         const auto &base = *expression.children.front();
         if (base.kind == Expr::Kind::Name && base.value == self_type_name && current_function_
             && current_function_->owner_target()) {
-            // Self fixes the enum arguments before contextual inference runs.
+            // Self fixes the complete current owner before contextual inference runs.
             const auto target
                 = facts_.checked_type_expressions.find(current_function_->owner_target());
             if (target != facts_.checked_type_expressions.end()) {
                 const auto id = type_table_.resolve_alias(target->second);
                 const auto &type = type_table_.records[id];
                 const auto *owner = type.kind == HIRType::Kind::Named ? type_ref(type) : nullptr;
-                if (owner && owner->declaration->kind == TypeDecl::Kind::Enum) {
+                if (owner) {
                     result.owner_type = owner;
-                    result.self_enum = id;
+                    if (owner->declaration->kind == TypeDecl::Kind::Enum)
+                        result.self_enum = id;
                 }
             }
         } else if (base.reference().kind == Expr::Kind::Name
@@ -10281,6 +10406,30 @@ std::vector<TypeChecker::MethodSelection> TypeChecker::receiver_methods(
     return method_candidates(input, selector.value);
 }
 
+std::optional<TypeChecker::MethodSelection> TypeChecker::type_owned_method(
+    const HIRType &owner, std::string_view name) const
+{
+    const auto found = methods_.find(member_key(owner, name));
+    if (found == methods_.end())
+        return std::nullopt;
+    const auto &function = *found->second.declaration;
+    if (function.is_private && module_key(found->second.file_index) != module_key(current_file_))
+        return std::nullopt;
+    TypeSubstitution substitution(type_table_, symbols_.parameters.at(&function), owner.arguments);
+    SemanticMethod signature { function.name, { }, parameter_types(function.parameters),
+        function_result_type(function), { } };
+    const auto &ids = symbols_.parameters.at(&function);
+    for (auto index = function_parameter_offset(function); index < ids.size(); ++index)
+        signature.generic_parameters.push_back(symbols_.generic_parameters.at(ids[index]));
+    for (auto &parameter : signature.parameters)
+        parameter.type = substitution.apply(parameter.type);
+    signature.return_type = substitution.apply(function_result_type(function));
+    if (function.uses)
+        for (const auto &effect : *function.uses)
+            signature.uses_bounds.push_back(substitution.apply(type_of(effect)));
+    return MethodSelection { found->second, owner.arguments, std::move(signature), std::nullopt };
+}
+
 std::vector<TypeChecker::MethodSelection> TypeChecker::method_candidates(
     const HIRType &input, std::string_view name, std::optional<HIRType> explicit_interface) const
 {
@@ -10302,34 +10451,9 @@ std::vector<TypeChecker::MethodSelection> TypeChecker::method_candidates(
         method_candidate_cache_.emplace(key, result);
         return result;
     };
-    if (!explicit_interface) {
-        const auto found = methods_.find(member_key(target, name));
-        if (found != methods_.end()) {
-            const auto &function = *found->second.declaration;
-            if (!function.is_private
-                || module_key(found->second.file_index) == module_key(current_file_)) {
-                auto owner = target;
-                if (owner.kind == HIRType::Kind::Pointer)
-                    owner = type_table_.records[owner.arguments.front().type_id()];
-                TypeSubstitution substitution(
-                    type_table_, symbols_.parameters.at(&function), owner.arguments);
-                SemanticMethod signature { function.name, { }, parameter_types(function.parameters),
-                    function_result_type(function), { } };
-                const auto &ids = symbols_.parameters.at(&function);
-                for (auto index = function_parameter_offset(function); index < ids.size(); ++index)
-                    signature.generic_parameters.push_back(
-                        symbols_.generic_parameters.at(ids[index]));
-                for (auto &parameter : signature.parameters)
-                    parameter.type = substitution.apply(parameter.type);
-                signature.return_type = substitution.apply(function_result_type(function));
-                if (function.uses)
-                    for (const auto &effect : *function.uses)
-                        signature.uses_bounds.push_back(substitution.apply(type_of(effect)));
-                result.push_back(
-                    { found->second, owner.arguments, std::move(signature), std::nullopt });
-            }
-        }
-    }
+    if (!explicit_interface)
+        if (auto method = type_owned_method(target, name))
+            result.push_back(std::move(*method));
     const auto add_requirement = [&](const HIRType &interface, const HIRType &subject) {
         const auto signatures = interface_methods(interface, subject);
         const auto *definition = declaration_for(resolve_alias(interface));
@@ -10478,6 +10602,10 @@ std::optional<HIRType> TypeChecker::check_method_call(const Expr &call, const Ex
     if (const auto found = solved_method_arguments_.find(&call);
         found != solved_method_arguments_.end())
         method_arguments = found->second;
+    if (method_arguments.size() != method.signature.generic_parameters.size()) {
+        report(current_file_, "cannot infer method generic arguments", call.span);
+        return std::nullopt;
+    }
     std::vector<GenericArgument> all_arguments = method.arguments;
     all_arguments.insert(all_arguments.end(), method_arguments.begin(), method_arguments.end());
     facts_.expression_generic_arguments[&call] = all_arguments;
@@ -11588,6 +11716,13 @@ std::optional<HIRType> TypeChecker::infer_call(const Expr &expression, const HIR
             const auto *declaration = resolved.owner_type->declaration;
             auto type = builtin_type(declaration, declaration->name);
             type.arguments = generic_arguments_of(base_syntax.generic_arguments);
+            if (base_syntax.kind == Expr::Kind::Name && base_syntax.value == self_type_name)
+                return type_of(*current_function_->owner_target());
+            if (type.arguments.empty()) {
+                const auto solved_owner = solved_method_owner_arguments_.find(&expression);
+                if (solved_owner != solved_method_owner_arguments_.end())
+                    type.arguments = solved_owner->second;
+            }
             return type;
         };
         if (resolved.enum_type) {
@@ -11611,7 +11746,9 @@ std::optional<HIRType> TypeChecker::infer_call(const Expr &expression, const HIR
                 return check_variant_call(
                     { resolved.enum_type, variant }, type.arguments, arguments, expected);
             }
-            if (resolved.self_enum) {
+            if (resolved.self_enum
+                && !methods_.contains(
+                    member_key(type_table_.records[*resolved.self_enum], callee.value))) {
                 report(current_file_, "unknown qualified variant", callee.span);
                 return std::nullopt;
             }
@@ -11648,9 +11785,10 @@ std::optional<HIRType> TypeChecker::infer_call(const Expr &expression, const HIR
                 }
                 return check_instance_call(owner_type, *target);
             }
-            validate_type(owner_type, current_file_,
-                current_function_ == nullptr ? std::vector<std::string> { }
-                                             : function_type_parameter_names(*current_function_));
+            const auto checkpoint = diagnostics_.checkpoint();
+            validate_type(owner_type, current_file_, current_parameter_names());
+            if (diagnostics_.changed_since(checkpoint))
+                return std::nullopt;
             const auto method = methods_.find(member_key(owner_type, callee.value));
             if (method != methods_.end()) {
                 if (method->second.declaration->is_private
@@ -11659,10 +11797,8 @@ std::optional<HIRType> TypeChecker::infer_call(const Expr &expression, const HIR
                         expression.span);
                     return std::nullopt;
                 }
-                MethodSelection selection;
-                selection.function = method->second;
-                selection.arguments = resolve_alias(owner_type).arguments;
-                return check_method_call(expression, callee, selection, arguments);
+                const auto selection = type_owned_method(resolve_alias(owner_type), callee.value);
+                return check_method_call(expression, callee, *selection, arguments);
             }
         }
         if (const auto *function = resolved.module_member.get<FunctionRef>()) {

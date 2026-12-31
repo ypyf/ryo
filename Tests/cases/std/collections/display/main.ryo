@@ -1,0 +1,166 @@
+import "std/collections/hashmap";
+import "std/collections/hashset";
+import "std/fmt";
+import "std/io";
+import "std/iter";
+import "std/mem";
+import "std/testing";
+import { Failure } from "std/effects";
+
+func expect_display[T: fmt.Display](value: T, expected: []const u8) uses {Failure[()]} {
+    var formatter = fmt.Formatter.new();
+    var storage: [2048]u8;
+    var out = io.FixedBuffer.new(storage[..]);
+    fmt.write(&formatter, "{}", value)
+        |> &out catch Failure[io.IoError].raise(_) => testing.expect(false);
+    testing.expect(out.written() == expected);
+}
+
+func expect_map_display(map: hashmap.HashMap[u64, u64]) uses {Failure[()]} {
+    var formatter = fmt.Formatter.new();
+    var storage: [2048]u8;
+    var expected = io.FixedBuffer.new(storage[..]);
+    {
+        fmt.write(&formatter, "{{");
+        var count: usize = 0;
+        let count_ptr = &count;
+        map.keys() |> (key) -> {
+            if *count_ptr != 0 { fmt.write(&formatter, ", "); }
+            fmt.write(&formatter, "{}: {}", key, key * 10);
+            *count_ptr += 1;
+        };
+        testing.expect_eq(map.len(), count);
+        fmt.write(&formatter, "}}");
+    } |> &expected catch Failure[io.IoError].raise(_) => testing.expect(false);
+    expect_display(map, expected.written());
+    expect_display(map, expected.written());
+}
+
+test "HashMap Display handles empty singleton replacement removal and clear" {
+    {
+        var map = hashmap.HashMap[u64, u64].new();
+        defer map.drop();
+        expect_display(map, "{}");
+        let inserted = map.insert(7, 70);
+        expect_display(map, "{7: 70}");
+        let replaced = map.insert(7, 71);
+        expect_display(map, "{7: 71}");
+        let removed = map.remove(7);
+        expect_display(map, "{}");
+        let after_remove = map.insert(9, 90);
+        map.clear();
+        expect_display(map, "{}");
+    } |> mem.HeapAlloc{} catch Failure[mem.AllocationError].raise(_) => testing.expect(false);
+}
+
+test "HashMap Display follows keys order and preserves live key value pairs" {
+    {
+        var map = hashmap.HashMap[u64, u64].new();
+        defer map.drop();
+        var key: u64 = 0;
+        while key < 40 {
+            let inserted = map.insert(key, key * 10);
+            key += 1;
+        }
+        expect_map_display(map);
+        key = 0;
+        while key < 40 {
+            let removed = map.remove(key);
+            key += 2;
+        }
+        expect_map_display(map);
+        let reinserted = map.insert(2, 20);
+        expect_map_display(map);
+    } |> mem.HeapAlloc{} catch Failure[mem.AllocationError].raise(_) => testing.expect(false);
+}
+
+test "HashSet Display handles empty singleton duplicate removal and clear" {
+    {
+        var set = hashset.HashSet[u64].new();
+        defer set.drop();
+        expect_display(set, "{}");
+        testing.expect(set.insert(7));
+        expect_display(set, "{7}");
+        testing.expect(!set.insert(7));
+        expect_display(set, "{7}");
+        testing.expect(set.remove(7));
+        expect_display(set, "{}");
+        testing.expect(set.insert(9));
+        set.clear();
+        expect_display(set, "{}");
+    } |> mem.HeapAlloc{} catch Failure[mem.AllocationError].raise(_) => testing.expect(false);
+}
+
+func expect_set_display(set: hashset.HashSet[u64]) uses {Failure[()]} {
+    var formatter = fmt.Formatter.new();
+    var storage: [64]u8;
+    var out = io.FixedBuffer.new(storage[..]);
+    fmt.write(&formatter, "{}", set)
+        |> &out catch Failure[io.IoError].raise(_) => testing.expect(false);
+    testing.expect(out.written() == "{7, 9}" || out.written() == "{9, 7}");
+    expect_display(set, out.written());
+}
+
+test "HashSet Display separates live keys and repeats the same storage order" {
+    {
+        var set = hashset.HashSet[u64].new();
+        defer set.drop();
+        testing.expect(set.insert(7));
+        testing.expect(set.insert(9));
+        expect_set_display(set);
+        testing.expect(set.insert(11));
+        testing.expect(set.remove(11));
+        expect_set_display(set);
+        testing.expect(set.remove(7));
+        expect_display(set, "{9}");
+        testing.expect(set.insert(7));
+        expect_set_display(set);
+    } |> mem.HeapAlloc{} catch Failure[mem.AllocationError].raise(_) => testing.expect(false);
+}
+
+type Value struct { number: i32 }
+instance fmt.Display for Value {
+    func format(self: Self, f: *fmt.Formatter) uses {io.Writer} {
+        fmt.write(f, "value({})", self.number);
+    }
+}
+
+test "collection Display delegates to key and value Display implementations" {
+    {
+        var map = hashmap.HashMap[[]const u8, Value].new();
+        defer map.drop();
+        let inserted = map.insert("item", Value{number: -3});
+        expect_display(map, "{item: value(-3)}");
+        var set = hashset.HashSet[[]const u8].new();
+        defer set.drop();
+        testing.expect(set.insert("item"));
+        expect_display(set, "{item}");
+    } |> mem.HeapAlloc{} catch Failure[mem.AllocationError].raise(_) => testing.expect(false);
+}
+
+test "collection Display propagates writer failure without changing the collection" {
+    {
+        var map = hashmap.HashMap[u64, u64].new();
+        defer map.drop();
+        let inserted = map.insert(7, 70);
+        var set = hashset.HashSet[u64].new();
+        defer set.drop();
+        testing.expect(set.insert(7));
+        var formatter = fmt.Formatter.new();
+        var storage: [1]u8;
+        var out = io.FixedBuffer.new(storage[..]);
+        var failed = false;
+        fmt.write(&formatter, "{}", map) |> &out
+            catch Failure[io.IoError].raise(_) => { failed = true; };
+        testing.expect(failed);
+        testing.expect(out.written() == "{");
+        expect_display(map, "{7: 70}");
+        var set_out = io.FixedBuffer.new(storage[..]);
+        failed = false;
+        fmt.write(&formatter, "{}", set) |> &set_out
+            catch Failure[io.IoError].raise(_) => { failed = true; };
+        testing.expect(failed);
+        testing.expect(set_out.written() == "{");
+        expect_display(set, "{7}");
+    } |> mem.HeapAlloc{} catch Failure[mem.AllocationError].raise(_) => testing.expect(false);
+}

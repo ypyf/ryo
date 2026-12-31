@@ -602,8 +602,10 @@ func example() i32 {
 }
 ```
 
-For a parameterized owner, the type-qualified call supplies its concrete type
-arguments on the owner, while a value call obtains them from the base type:
+For a parameterized owner, a type-qualified call may omit the owner's concrete
+arguments. The omitted arguments are inferred from the method arguments and
+the expected result type. A value call obtains the arguments from the base
+value.
 
 ```ryo
 type Marker[T] struct {
@@ -613,9 +615,16 @@ type Marker[T] struct {
 }
 
 func example() i64 {
-    return Marker[i64].identity(9);
+    let explicit = Marker[i64].identity(9);
+    let inferred = Marker.identity(9);
+    return explicit + inferred;
 }
 ```
+
+Owner and method argument lists are independent. Either list may be omitted
+when the call supplies enough information. The complete inference rules,
+including the current owner's binding for otherwise undetermined parameters,
+are defined in [Generic argument inference](semantic.md#generic-argument-inference).
 
 ### 3.4 Generic Constants
 

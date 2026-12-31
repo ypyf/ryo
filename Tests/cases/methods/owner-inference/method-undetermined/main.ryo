@@ -1,0 +1,13 @@
+type Owner[T] struct {
+    func size[U](value: T) usize { return sizeof(U); }
+}
+
+func main() {
+    let value: i32 = 1;
+    let size = Owner.size(value);
+}
+
+// RUN: compile
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 1
+// STDERR-CONTAINS: "cannot infer method generic arguments"

@@ -79,7 +79,7 @@ pub type HashMap[K: hash.Hash, V] struct {
 
         let entries = []Entry[K, V](self.entries, self.cap);
         let control_view = []u8(self.control_bytes, self.cap);
-        let fingerprint = HashMap[K, V].fingerprint(hash_value);
+        let fingerprint = HashMap.fingerprint(hash_value);
         var index = hash_value & (self.cap - 1);
         var first_deleted = self.cap;
         var probes: usize = 0;
@@ -115,7 +115,7 @@ pub type HashMap[K: hash.Hash, V] struct {
     }
 
     func find_slot(self: Self, key: K) (usize, bool, u8) {
-        return HashMap[K, V].find_slot_hashed(self, key, HashMap[K, V].hash_key(key));
+        return HashMap.find_slot_hashed(self, key, HashMap[K, V].hash_key(key));
     }
 
     func allocate_arrays(capacity: usize) (*Entry[K, V], *u8) uses {mem.Alloc, Failure[mem.AllocationError]} {
@@ -129,7 +129,7 @@ pub type HashMap[K: hash.Hash, V] struct {
     }
 
     func rehash(self: *Self, new_capacity: usize) uses {mem.Alloc, Failure[mem.AllocationError]} {
-        let arrays = HashMap[K, V].allocate_arrays(new_capacity);
+        let arrays = HashMap.allocate_arrays(new_capacity);
         let new_entries = arrays[0];
         let new_control = arrays[1];
 
@@ -150,7 +150,7 @@ pub type HashMap[K: hash.Hash, V] struct {
                 }
 
                 new_entries_view[index] = old_entries[i];
-                new_control_view[index] = HashMap[K, V].fingerprint(hash_value);
+                new_control_view[index] = HashMap.fingerprint(hash_value);
             }
             i += 1;
         }
@@ -172,7 +172,7 @@ pub type HashMap[K: hash.Hash, V] struct {
 
         let required = self.length + additional;
         // Keep the load factor at or below 75% while avoiding excessive spare capacity.
-        if self.cap > 0 && required <= HashMap[K, V].load_limit(self.cap) {
+        if self.cap > 0 && required <= HashMap.load_limit(self.cap) {
             return;
         }
 
@@ -180,7 +180,7 @@ pub type HashMap[K: hash.Hash, V] struct {
         if self.cap > 0 {
             new_capacity = self.cap;
         }
-        while required > HashMap[K, V].load_limit(new_capacity) {
+        while required > HashMap.load_limit(new_capacity) {
             if new_capacity > limits.max(usize) / 2 {
                 Failure.raise(mem.AllocationError.Overflow);
             }
@@ -193,9 +193,9 @@ pub type HashMap[K: hash.Hash, V] struct {
     pub func insert(self: *Self, key: K, value: V) Option[V] uses {mem.Alloc, Failure[mem.AllocationError]} {
         var insertion_slot: usize = self.cap;
         var insertion_fingerprint: u8 = 0;
-        let hash_value = HashMap[K, V].hash_key(key);
+        let hash_value = HashMap.hash_key(key);
         if self.cap > 0 {
-            let slot = HashMap[K, V].find_slot_hashed(*self, key, hash_value);
+            let slot = HashMap.find_slot_hashed(*self, key, hash_value);
             if slot[1] {
                 let entries = []Entry[K, V](self.entries, self.cap);
                 let old = entries[slot[0]].value;
@@ -203,7 +203,7 @@ pub type HashMap[K: hash.Hash, V] struct {
                 return Some(old);
             }
 
-            if slot[0] < self.cap && self.length < HashMap[K, V].load_limit(self.cap) {
+            if slot[0] < self.cap && self.length < HashMap.load_limit(self.cap) {
                 insertion_slot = slot[0];
                 insertion_fingerprint = slot[2];
             }
@@ -211,7 +211,7 @@ pub type HashMap[K: hash.Hash, V] struct {
 
         if insertion_slot == self.cap {
             HashMap[K, V].reserve(self, 1);
-            let slot = HashMap[K, V].find_slot_hashed(*self, key, hash_value);
+            let slot = HashMap.find_slot_hashed(*self, key, hash_value);
             insertion_slot = slot[0];
             insertion_fingerprint = slot[2];
             if insertion_slot == self.cap {
@@ -230,7 +230,7 @@ pub type HashMap[K: hash.Hash, V] struct {
         if self.cap == 0 {
             return None;
         }
-        let slot = HashMap[K, V].find_slot(self, key);
+        let slot = HashMap.find_slot(self, key);
         if slot[1] {
             return Some(([]Entry[K, V](self.entries, self.cap))[slot[0]].value);
         }
@@ -241,7 +241,7 @@ pub type HashMap[K: hash.Hash, V] struct {
         if self.cap == 0 {
             return false;
         }
-        let slot = HashMap[K, V].find_slot(self, key);
+        let slot = HashMap.find_slot(self, key);
         return slot[1];
     }
 
@@ -249,7 +249,7 @@ pub type HashMap[K: hash.Hash, V] struct {
         if self.cap == 0 {
             return None;
         }
-        let slot = HashMap[K, V].find_slot(*self, key);
+        let slot = HashMap.find_slot(*self, key);
         if !slot[1] {
             return None;
         }
@@ -290,7 +290,7 @@ instance[K: hash.Hash, V] iter.Iterable[Entry[K, V]] for HashMap[K, V] {
         var index: usize = 0;
         while index < self.cap {
             if control_view[index] > 1 {
-                iter.Yield[Entry[K, V]].emit(entries[index]);
+                iter.Yield.emit(entries[index]);
             }
             index += 1;
         }
@@ -302,11 +302,12 @@ instance[K: hash.Hash + fmt.Display, V: fmt.Display] fmt.Display for HashMap[K, 
         fmt.write(f, "{{");
         var emitted: usize = 0;
         self.iterate() |> (entry) -> {
-            if emitted != 0 { fmt.write(f, ", "); }
+            if emitted != 0 {
+                fmt.write(f, ", ");
+            }
             fmt.write(f, "{}: {}", entry.key, entry.value);
             emitted += 1;
         };
-
         fmt.write(f, "}}");
     }
 }

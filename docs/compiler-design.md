@@ -112,6 +112,15 @@ parameters remain symbolic until specialization; forcing them into concrete
 types during template checking would make validity depend on an arbitrary
 caller.
 
+Type-qualified method calls use the same expression constraint graph for owner
+and method arguments. Inference variables retain their identity when a method
+signature is substituted into that graph. The constraint solver publishes the
+resolved owner and method arguments for call checking, which validates the
+specialization and records the complete checked call. HIR lowering consumes
+that checked call without reconstructing generic arguments from source syntax.
+The inference rules are defined in
+[Generic argument inference](semantic.md#generic-argument-inference).
+
 HIR is the first representation where checked meaning is explicit. It carries
 canonical type identity, selected operations, conversions, and the provenance
 needed by later diagnostics. HIR verification protects this representation

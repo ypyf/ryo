@@ -1,0 +1,108 @@
+import "std/collections/hashmap";
+import "std/iter";
+import "std/mem";
+import "std/testing";
+import { Failure } from "std/effects";
+import { Option.Some, Option.None } from "std/option";
+
+func expect_keys(map: hashmap.HashMap[u64, u64], expected_count: usize) uses {Failure[()]} {
+    var keys: [40]u64;
+    var seen: [40]u8;
+    mem.zero_bytes(seen[..]);
+    let keys_view = keys[..];
+    let seen_view = seen[..];
+    var count: usize = 0;
+    let count_ptr = &count;
+    map.keys() |> (key) -> {
+        testing.expect(key < 40);
+        testing.expect_eq(0, seen_view[usize(key)]);
+        seen_view[usize(key)] = 1;
+        testing.expect(map.contains_key(key));
+        keys_view[*count_ptr] = key;
+        *count_ptr += 1;
+    };
+    testing.expect_eq(expected_count, count);
+    testing.expect_eq(map.len(), count);
+
+    var index: usize = 0;
+    let index_ptr = &index;
+    map.keys() |> (key) -> {
+        testing.expect(*index_ptr < count);
+        testing.expect_eq(keys_view[*index_ptr], key);
+        *index_ptr += 1;
+    };
+    testing.expect_eq(count, index);
+
+    index = 0;
+    map.iterate() |> (entry) -> {
+        testing.expect(*index_ptr < count);
+        testing.expect_eq(keys_view[*index_ptr], entry.key);
+        switch map.get(entry.key) {
+        case Some(value): testing.expect_eq(value, entry.value);
+        case None: testing.expect(false);
+        }
+        *index_ptr += 1;
+    };
+    testing.expect_eq(count, index);
+}
+
+test "keys emits nothing for new reserved cleared and dropped maps" {
+    {
+        var map = hashmap.HashMap[u64, u64].new();
+        defer map.drop();
+        expect_keys(map, 0);
+        map.reserve(40);
+        expect_keys(map, 0);
+        let inserted = map.insert(7, 70);
+        map.clear();
+        expect_keys(map, 0);
+        map.drop();
+        expect_keys(map, 0);
+    } |> mem.HeapAlloc{} catch Failure[mem.AllocationError].raise(_) => testing.expect(false);
+}
+
+test "keys visits each live key once after growth replacement removal and reinsertion" {
+    {
+        var map = hashmap.HashMap[u64, u64].new();
+        defer map.drop();
+        var key: u64 = 0;
+        while key < 40 {
+            let inserted = map.insert(key, key + 1000);
+            key += 1;
+        }
+        expect_keys(map, 40);
+        let replaced = map.insert(3, 9003);
+        expect_keys(map, 40);
+        key = 0;
+        while key < 40 {
+            let removed = map.remove(key);
+            key += 2;
+        }
+        expect_keys(map, 20);
+        let reinserted = map.insert(2, 1002);
+        expect_keys(map, 21);
+        map.clear();
+        let after_clear = map.insert(9, 90);
+        expect_keys(map, 1);
+    } |> mem.HeapAlloc{} catch Failure[mem.AllocationError].raise(_) => testing.expect(false);
+}
+
+test "keys yields the key type independently of the value type" {
+    {
+        var map = hashmap.HashMap[[]const u8, bool].new();
+        defer map.drop();
+        let first_insert = map.insert("first", true);
+        let second_insert = map.insert("second", false);
+        var first: usize = 0;
+        var second: usize = 0;
+        let first_ptr = &first;
+        let second_ptr = &second;
+        map.keys() |> (key) -> {
+            if key == "first" { *first_ptr += 1; }
+            else if key == "second" { *second_ptr += 1; }
+            else { testing.expect(false); }
+        };
+        testing.expect_eq(1, first);
+        testing.expect_eq(1, second);
+    } |> mem.HeapAlloc{} catch Failure[mem.AllocationError].raise(_) => testing.expect(false);
+}

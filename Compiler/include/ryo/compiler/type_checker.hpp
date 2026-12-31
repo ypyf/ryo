@@ -344,6 +344,8 @@ private:
             return result;
         }
     };
+    std::optional<MethodSelection> type_owned_method(
+        const HIRType &owner, std::string_view name) const;
     std::vector<MethodSelection> receiver_methods(const HIRType &input, const Expr &selector) const;
     std::vector<MethodSelection> method_candidates(const HIRType &input, std::string_view name,
         std::optional<HIRType> interface = std::nullopt) const;
@@ -731,6 +733,7 @@ private:
     mutable std::unordered_map<const Expr *, SelectorResolution> selector_resolutions_;
     std::unordered_map<const Expr *, std::vector<GenericArgument>> solved_call_arguments_;
     std::unordered_map<const Expr *, std::vector<GenericArgument>> solved_method_arguments_;
+    std::unordered_map<const Expr *, std::vector<GenericArgument>> solved_method_owner_arguments_;
     SourceSpan active_span_;
     std::unordered_map<const FuncDecl *, EffectRequirements> direct_effects_;
     std::unordered_map<const FuncDecl *, EffectRequirements> inferred_effects_;

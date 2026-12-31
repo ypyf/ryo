@@ -1,0 +1,1 @@
+pub type Owner[T] struct { pub func marker() i32 { return 1; } }

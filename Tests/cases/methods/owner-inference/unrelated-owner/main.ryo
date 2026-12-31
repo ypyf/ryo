@@ -1,0 +1,13 @@
+import "other";
+
+type Owner[T] struct {
+    func call(self: Self) i32 { return other.Owner.marker(); }
+}
+
+func main() { let value = Owner[i32]{}.call(); }
+
+// PROJECT: .
+// RUN: compile
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 1
+// STDERR-CONTAINS: "cannot infer owner generic arguments for `Owner`: undetermined parameters `T`"

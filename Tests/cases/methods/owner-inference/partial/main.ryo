@@ -1,0 +1,9 @@
+type Pair[K, V] struct {
+    func make(key: K, value: V) K { return key; }
+}
+
+func main() { let value = Pair[i32].make(1, true); }
+
+// RUN: compile
+// EXIT: 1
+// STDERR-CONTAINS: "wrong number of type arguments for `Pair`"

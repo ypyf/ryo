@@ -1,0 +1,11 @@
+type Allowed interface {}
+type Value struct {}
+type Owner[T: Allowed] struct {
+    func identity(value: T) T { return value; }
+}
+
+func main() { let value = Owner.identity(Value{}); }
+
+// RUN: compile
+// EXIT: 1
+// STDERR-CONTAINS: "does not satisfy"

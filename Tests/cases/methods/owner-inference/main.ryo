@@ -1,0 +1,152 @@
+import "std/testing";
+
+type Box[T] struct {
+    value: T,
+
+    func make(value: T) Self { return Self{value: value}; }
+    func identity(value: T) T { return value; }
+    func copy(value: Self) Self { return value; }
+    func other(self: Self) Box[bool] { return Box.make(true); }
+    func other_value(self: Self) bool { return Box.identity(true); }
+    func fixed(self: Self) T { return Self.identity(self.value); }
+    func literal(self: Self) usize {
+        let value = Box.identity(5);
+        return sizeof(typeof(value));
+    }
+    func select[U](value: T, other: U) (T, U) { return (value, other); }
+}
+
+type Choice[T] enum {
+    Value(T),
+
+    func identity(value: T) T { return value; }
+    func fixed(value: T) T { return Self.identity(value); }
+}
+
+type Empty[T] struct {
+    func make() Self { return Self{}; }
+    func other(self: Self) Empty[bool] { return Empty.make(); }
+}
+
+type Read interface { read(self) i32; }
+type Owned[T] struct { func read(value: T) T { return value; } }
+instance[T] Read for Owned[T] {
+    func read(self: Self) i32 { return 7; }
+}
+
+type Phantom[K, V] struct {
+    func fingerprint(value: usize) u8 { return u8(value); }
+    func load_limit(capacity: usize) usize { return capacity - capacity / 4; }
+    func hash_key(key: K) K { return key; }
+    func call(self: Self, key: K) K {
+        testing.expect_eq(7, Phantom.fingerprint(7));
+        testing.expect_eq(6, Phantom.load_limit(8));
+        return Phantom.hash_key(key);
+    }
+}
+
+type Check interface { check(self) bool; }
+instance[K, V] Check for Phantom[K, V] {
+    func check(self: Self) bool { return Phantom.fingerprint(7) == 7; }
+}
+
+type ArrayBox[N: usize, T] struct {
+    values: [N]T,
+
+    func make(values: [N]T) Self { return Self{values: values}; }
+    func size(self: Self) usize { return N; }
+}
+
+type ExpectedWrapper[T] struct {
+    empty: Empty[T],
+
+    func make() Self { return Self{empty: Empty.make()}; }
+}
+
+type Wrapper[T] struct {
+    box: Box[T],
+
+    func make(value: T) Self { return Self{box: Box.make(value)}; }
+}
+
+func unwrap[T](box: Box[T]) T { return box.value; }
+
+test "owner arguments follow call arguments and expected results" {
+    let value: i32 = 9;
+    testing.expect_eq(value, Box.identity(value));
+    testing.expect_eq(value, Owned.read(value));
+    testing.expect_eq(value, Choice.identity(value));
+    testing.expect_eq(value, Choice[i32].fixed(value));
+    testing.expect_eq(sizeof(i32), Box[bool]{value: true}.literal());
+    testing.expect_eq(value, unwrap(Box.make(value)));
+    testing.expect_eq(value, Box.copy(Box.make(value)).value);
+    let wrapper_expected = ExpectedWrapper[bool].make();
+    testing.expect_eq(0, sizeof(typeof(wrapper_expected.empty)));
+    let changed: Empty[bool] = wrapper_expected.empty.other();
+    testing.expect_eq(0, sizeof(typeof(changed)));
+    let expected: Empty[()] = Empty.make();
+    testing.expect_eq(0, sizeof(typeof(expected)));
+    let selected = Box.select(value, true);
+    testing.expect_eq(value, selected[0]);
+    testing.expect(selected[1]);
+    let explicit_method = Box.select[bool](value, true);
+    testing.expect(explicit_method[1]);
+    let explicit_owner = Box[i32].select(value, true);
+    testing.expect(explicit_owner[1]);
+    let wrapper = Wrapper[i32].make(value);
+    testing.expect_eq(value, wrapper.box.value);
+    testing.expect(wrapper.box.other().value);
+    testing.expect(wrapper.box.other_value());
+    testing.expect_eq(value, wrapper.box.fixed());
+}
+
+test "phantom owner parameters use the current generic owner" {
+    let first = Phantom[i32, bool]{};
+    let second = Phantom[bool, i32]{};
+    testing.expect_eq(42, first.call(42));
+    testing.expect(second.call(true));
+    testing.expect(first.check());
+    testing.expect(second.check());
+}
+
+test "owner type and constant arguments are inferred together" {
+    let values: [3]i32 = [3]i32{1, 2, 3};
+    let box = ArrayBox.make(values);
+    testing.expect_eq(3, box.size());
+    testing.expect_eq(2, box.values[1]);
+}
+
+type Tag[N: usize, S: [N]u8, B: bool] struct {
+    func make() Self { return Self{}; }
+    func enabled() bool { return B; }
+    func length() usize { return N; }
+    func check(self: Self) bool {
+        testing.expect_eq(N, Tag.length());
+        return Tag.enabled();
+    }
+}
+
+func expected_empty[T]() Empty[T] { return Empty.make(); }
+func from_pointer[T](box: *const Box[T]) T { return Box.copy(*box).value; }
+
+test "symbolic callers and expanded arguments preserve owner inference" {
+    let box = Box.make(i32(21));
+    testing.expect_eq(21, from_pointer(&box));
+    let empty = expected_empty[bool]();
+    testing.expect_eq(0, sizeof(typeof(empty)));
+    let args = (i32(5), true);
+    let result = Box.select(...args);
+    testing.expect_eq(5, result[0]);
+    testing.expect(result[1]);
+}
+
+test "current owner context preserves integer byte array and Boolean arguments" {
+    let first = Tag[3, "key", true]{};
+    let second = Tag[4, "name", false]{};
+    testing.expect(first.check());
+    testing.expect(!second.check());
+    let inferred: Tag[3, "key", true] = Tag.make();
+    testing.expect(inferred.check());
+}
+
+// PROJECT: .

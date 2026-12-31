@@ -1,0 +1,11 @@
+type Owner[T] struct {
+    func identity(value: T) T { return value; }
+    func invalid(self: Self) { let value = Self.identity(true); }
+}
+
+func main() { Owner[i32]{}.invalid(); }
+
+// RUN: compile
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 1
+// STDERR-CONTAINS: "cannot implicitly convert `bool` to `i32`"

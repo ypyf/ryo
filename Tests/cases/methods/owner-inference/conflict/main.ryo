@@ -1,0 +1,12 @@
+type Pair[T] struct {
+    func same(left: T, right: T) T { return left; }
+}
+
+func main() {
+    let value: i32 = 1;
+    let result = Pair.same(value, true);
+}
+
+// RUN: compile
+// EXIT: 1
+// STDERR-CONTAINS: "argument 2 type mismatch"

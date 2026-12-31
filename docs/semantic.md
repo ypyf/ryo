@@ -857,6 +857,34 @@ explicit arguments and remain obligations when their terms contain rigid
 parameters. The method argument list is complete when explicit; partial
 method argument lists are invalid.
 
+Type-owned method calls apply the same inference equations to the owner's type
+and constant parameters. When the owner argument list is omitted, each owner
+parameter starts as an inference variable. The checker substitutes those
+variables into the selected method signature, then matches the call arguments
+and expected result against that signature. The owner's parameters and the
+method's own parameters are solved together, including type, integer, Boolean,
+and byte-array constant parameters. An explicit list on the owner fixes the
+owner parameters only. An explicit list on the method fixes the method
+parameters only. Each explicit list must be complete.
+
+After signature inference and literal defaulting, an entirely undetermined
+owner parameter may obtain the corresponding argument from the current method
+owner, provided both owners resolve to the same nominal declaration. This
+context is available in Type-owned and Interface-instance method bodies.
+Argument and expected-result evidence takes precedence, so a call may infer a
+different specialization of the same declaration. This rule does not select an
+unrelated declaration with the same name and does not inspect the callee body.
+A parameter constrained to a partially known compound type still requires a
+unique solution.
+
+Every owner parameter must be determined before validating the owner and
+checking its constraints. An unresolved parameter is an inference error, with
+the undetermined owner parameters identified in the diagnostic. Conflicting
+signature evidence is an error and does not cause a retry with the current
+owner's arguments. Value-form calls retain the owner's arguments from the
+receiver type. Selecting a method through `Self` fixes the complete current
+owner binding.
+
 Known argument and expected-result types provide exact evidence for an
 inferred type parameter. Numeric widening applies after that parameter has
 been determined; inference does not search for a wider replacement to
@@ -955,7 +983,8 @@ kind and representable range; they are not interface obligations.
 Type and constant parameters may be declared by generic functions, parameterized
 aliases, structures, enums, interfaces, and effects. An effect operation may
 declare its own type and constant parameters. Methods on parameterized named
-types use the owner's complete parameter list and cannot add another list.
+types carry the owner's complete parameter list and may declare additional
+method parameters. The owner and method argument lists are separate.
 Effect-set parameters used in function types and `uses` bounds are a separate
 parameter kind with the rules in [Effect System](effect-system.md); they are
 not type parameters or compile-time value parameters.

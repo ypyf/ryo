@@ -312,6 +312,12 @@ call obtains the same substitution from the base type. Concrete owner
 arguments must satisfy the owner's constraints and constant-parameter
 requirements.
 
+The owner arguments may be omitted from a type-qualified call when the method
+arguments or expected result uniquely determine them. The checker solves these
+owner arguments together with the method's own generic arguments.
+[Generic argument inference](semantic.md#generic-argument-inference) defines
+the current-owner context and the requirements for a unique solution.
+
 Method implementations use ordinary explicit parameters in both owner forms.
 The `self` name has no implicit type. For example, an implementation for
 `Hashable(i32)` writes `self i32` or `self *i32` as required by the interface
