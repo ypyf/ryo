@@ -12,13 +12,13 @@ func main() {}
 
 test "closure handler expression and block bodies" {
     testing.expect_eq(true, less_than(1, 2)
-        |> (a: i32, b: i32): bool -> a < b);
+        |> (a: i32, b: i32): bool => a < b);
     testing.expect_eq(true, less_than(2, 1)
-        |> (a: i32, b: i32): bool -> {
+        |> (a: i32, b: i32): bool => {
             return a > b;
         });
 }
 
 test "closure handler infers operation signature from context" {
-    testing.expect_eq(true, less_than(1, 2) |> (a, b) -> a < b);
+    testing.expect_eq(true, less_than(1, 2) |> (a, b) => a < b);
 }

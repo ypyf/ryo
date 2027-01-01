@@ -7,7 +7,7 @@ func check_arguments() bool {
     var first_nonempty = false;
     let count_ptr = &count;
     let first_ptr = &first_nonempty;
-    env.args().iterate() |> (value) -> {
+    env.args().iterate() |> value => {
         if *count_ptr == 0 {
             *first_ptr = value.len > 0;
         }

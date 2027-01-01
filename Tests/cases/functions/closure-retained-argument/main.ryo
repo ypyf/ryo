@@ -2,7 +2,7 @@ var saved: func () i32;
 func retain(f: func () i32) { saved = f; }
 func main() {
     let value: i32 = 3;
-    retain(() -> value);
+    retain(() => value);
 }
 
 // RUN: build

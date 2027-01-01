@@ -58,7 +58,7 @@ test "let infers ordinary types and supports shadowing and captures" {
     testing.expect_eq(first + 1, i32(second));
     testing.expect_eq(4, sizeof(typeof(first)));
     testing.expect_eq(first, identity(first));
-    let read = (): i32 -> { return first; };
+    let read = (): i32 => { return first; };
     testing.expect_eq(first, read());
     {
         let first = first + 10;

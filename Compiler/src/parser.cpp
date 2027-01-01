@@ -2212,7 +2212,7 @@ private:
 
     ExprPtr parse_postfix(CallKind kind = CallKind::Expression)
     {
-        auto expression = parse_primary();
+        auto expression = parse_primary(kind);
         if (!expression) {
             return nullptr;
         }
@@ -2381,7 +2381,33 @@ private:
         return false;
     }
 
-    ExprPtr parse_primary()
+    ExprPtr parse_function_literal(const Token &start,
+        std::vector<FunctionLiteralParameter> parameters,
+        std::optional<TypeExpr> return_type = std::nullopt,
+        std::optional<std::vector<TypeExpr>> uses = std::nullopt)
+    {
+        auto expression = std::make_shared<Expr>();
+        expression->kind = Expr::Kind::FunctionLiteral;
+        expression->function_parameters = std::move(parameters);
+        expression->function_return_type = std::move(return_type);
+        expression->function_uses = std::move(uses);
+        if (at("{")) {
+            auto body = parse_block();
+            if (!body)
+                return nullptr;
+            expression->body = std::move(*body);
+        } else {
+            // Pipeline and catch suffixes belong to the enclosing
+            // expression. Parentheses allow them inside the body.
+            expression->function_expression_body = parse_expression(1);
+            if (!expression->function_expression_body)
+                return nullptr;
+        }
+        expression->span = span_from(start);
+        return expression;
+    }
+
+    ExprPtr parse_primary(CallKind kind)
     {
         if (at("c") && lookahead(1).kind == TokenKind::String
             && current().end_offset == lookahead(1).begin_offset) {
@@ -2507,7 +2533,15 @@ private:
             expression->span = span_from(start);
             return expression;
         }
-        if (at("(")) {
+        if (kind == CallKind::Expression && is_value_name_token(current()) && at_next("=>")) {
+            const auto &start = current();
+            std::vector<FunctionLiteralParameter> parameters;
+            parameters.emplace_back(
+                start.lexeme, std::nullopt, SourceSpan { 0, start.begin_offset, start.end_offset });
+            position_ += 2;
+            return parse_function_literal(start, std::move(parameters));
+        }
+        if (kind == CallKind::Expression && at("(")) {
             const auto saved = position_;
             const auto errors = diagnostics_.size();
             const auto start = current();
@@ -2548,29 +2582,9 @@ private:
                 uses = parse_effect_set();
                 valid = uses.has_value();
             }
-            if (valid && consume("->")) {
-                auto expression = std::make_shared<Expr>();
-                expression->kind = Expr::Kind::FunctionLiteral;
-                expression->function_parameters = std::move(parameters);
-                expression->function_return_type = std::move(return_type);
-                expression->function_uses = std::move(uses);
-                if (at("{")) {
-                    auto body = parse_block();
-                    if (!body)
-                        valid = false;
-                    else
-                        expression->body = std::move(*body);
-                } else {
-                    // Pipeline and catch suffixes belong to the enclosing
-                    // expression. Parentheses allow them inside the body.
-                    expression->function_expression_body = parse_expression(1);
-                    valid = expression->function_expression_body != nullptr;
-                }
-                if (valid) {
-                    expression->span = span_from(start);
-                    return expression;
-                }
-            }
+            if (valid && consume("=>"))
+                return parse_function_literal(
+                    start, std::move(parameters), std::move(return_type), std::move(uses));
             diagnostics_.rollback(errors);
             position_ = saved;
         }

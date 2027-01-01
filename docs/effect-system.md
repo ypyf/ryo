@@ -94,7 +94,7 @@ follow the same inference rules as other function bodies:
 
 ```ryo
 const logged_compare: func (i32, i32) bool uses {Log} =
-    (a: i32, b: i32): bool uses {Log} -> {
+    (a: i32, b: i32): bool uses {Log} => {
         Log.write("compare");
         return a < b;
     };
@@ -243,8 +243,8 @@ import "std/iter";
 func main() {
     let values = [_]u32{1, 2, 3};
     values.iterate()
-        |> (v) -> iter.Yield.emit(v * 2)
-        |> (v) -> fmt.print("{}\n", v);
+        |> v => iter.Yield.emit(v * 2)
+        |> v => fmt.print("{}\n", v);
     // prints 2, 4, and 6
 }
 ```
@@ -259,10 +259,10 @@ parenthesized body and a block body both allow an internal pipeline.
 
 ```ryo
 values.iterate()
-    |> (v) -> (iter.Yield.emit(v * 2) |> (value) -> fmt.print("{}\n", value));
+    |> v => (iter.Yield.emit(v * 2) |> value => fmt.print("{}\n", value));
 
-values.iterate() |> (v) -> {
-    iter.Yield.emit(v * 2) |> (value) -> fmt.print("{}\n", value);
+values.iterate() |> v => {
+    iter.Yield.emit(v * 2) |> value => fmt.print("{}\n", value);
 };
 ```
 

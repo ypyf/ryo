@@ -1,8 +1,8 @@
 type Fault error { fail(); }
 func main() {
     while true {
-        let first = (): () -> { Fault.fail() catch _ => { break; }; };
-        let second = (): () -> { Fault.fail() catch _ => { continue; }; };
+        let first = (): () => { Fault.fail() catch _ => { break; }; };
+        let second = (): () => { Fault.fail() catch _ => { continue; }; };
         break;
     }
 }

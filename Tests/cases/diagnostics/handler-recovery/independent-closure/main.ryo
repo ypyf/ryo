@@ -3,7 +3,7 @@ func emit() uses {Writer} { Writer.write(1); }
 
 func main() {
     emit() |> missing;
-    1 |> (v) -> ();
+    1 |> (v) => ();
 }
 
 // RUN: build

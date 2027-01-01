@@ -24,7 +24,7 @@ func expect_map_display(map: hashmap.HashMap[u64, u64]) uses {Failure[()]} {
         fmt.write(&formatter, "{{");
         var count: usize = 0;
         let count_ptr = &count;
-        map.keys() |> (key) -> {
+        map.keys() |> (key) => {
             if *count_ptr != 0 { fmt.write(&formatter, ", "); }
             fmt.write(&formatter, "{}: {}", key, key * 10);
             *count_ptr += 1;

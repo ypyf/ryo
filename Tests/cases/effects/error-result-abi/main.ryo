@@ -108,10 +108,10 @@ func invoke_caught(action: func () i32 uses {Fault}) i32 {
 }
 test "indirect calls propagate explicit errors through captured closures" {
     const value: i32 = 23;
-    let action = (): i32 -> { Fault.code(value); };
+    let action = (): i32 => { Fault.code(value); };
     let actual = invoke_caught(action);
     testing.expect_eq(23, actual);
-    let pure = (): i32 -> value + 1;
+    let pure = (): i32 => value + 1;
     testing.expect_eq(24, invoke_caught(pure));
 }
 

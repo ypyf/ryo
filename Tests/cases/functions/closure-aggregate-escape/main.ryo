@@ -1,7 +1,7 @@
 type Box struct { call: func () i32 }
 func escape() Box {
     let value: i32 = 3;
-    return Box{call: () -> value};
+    return Box{call: () => value};
 }
 func main() { let box = escape(); }
 

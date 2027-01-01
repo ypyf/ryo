@@ -1,6 +1,6 @@
 func escape() func () i32 {
     let value: i32 = 1;
-    return (): i32 -> value;
+    return (): i32 => value;
 }
 func main() { let f = escape(); }
 // RUN: build

@@ -1,6 +1,6 @@
 func retain(f: func (func () i32)) {
     let value: i32 = 3;
-    f(() -> value);
+    f(() => value);
 }
 func main() {}
 

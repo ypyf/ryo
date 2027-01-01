@@ -38,7 +38,7 @@ func main() {
     values.iterate() |> sum;
     // sum.total == 6
 
-    values.iterate() |> (v) -> fmt.print("{}\n", v);
+    values.iterate() |> v => fmt.print("{}\n", v);
     // prints 1, 2, and 3
 }
 ```
@@ -52,8 +52,8 @@ Handlers can also transform and forward values to another handler.
 ```ryo
 let values = [_]u32{1, 2, 3};
 values.iterate()
-    |> (v) -> iter.Yield.emit(v * 2)
-    |> (v) -> fmt.print("{}\n", v);
+    |> v => iter.Yield.emit(v * 2)
+    |> v => fmt.print("{}\n", v);
 // prints 2, 4, and 6
 ```
 

@@ -1,7 +1,7 @@
 func identity(f: func () i32) func () i32 { return f; }
 func escape() func () i32 {
     let value: i32 = 3;
-    return identity(() -> value);
+    return identity(() => value);
 }
 func main() { let f = escape(); }
 

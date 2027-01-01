@@ -19,7 +19,7 @@ test "a trailing provider is installed once around the whole pipeline" {
     var installs: u32 = 0;
     var seen: u32 = 0;
     values.iterate()
-        |> (v) -> iter.Yield.emit(v * 2)
+        |> v => iter.Yield.emit(v * 2)
         |> make_sink(&installs, &seen);
     testing.expect_eq(1, installs);
     testing.expect_eq(246, seen);
@@ -30,8 +30,8 @@ test "multiple expression closures remain separate pipeline steps" {
     var installs: u32 = 0;
     var seen: u32 = 0;
     values.iterate()
-        |> (v) -> iter.Yield.emit(v * 2)
-        |> (v) -> iter.Yield.emit(v + 1)
+        |> v => iter.Yield.emit(v * 2)
+        |> v => iter.Yield.emit(v + 1)
         |> make_sink(&installs, &seen);
     testing.expect_eq(1, installs);
     testing.expect_eq(357, seen);
@@ -42,7 +42,7 @@ test "the outer provider is evaluated even when no values are emitted" {
     var installs: u32 = 0;
     var seen: u32 = 0;
     values.iterate()
-        |> (v) -> iter.Yield.emit(v * 2)
+        |> v => iter.Yield.emit(v * 2)
         |> make_sink(&installs, &seen);
     testing.expect_eq(1, installs);
     testing.expect_eq(0, seen);
@@ -55,7 +55,7 @@ test "parentheses explicitly place a pipeline inside an expression closure" {
     let installs_ptr = &installs;
     let seen_ptr = &seen;
     values.iterate()
-        |> (v) -> (iter.Yield.emit(v * 2) |> make_sink(installs_ptr, seen_ptr));
+        |> v => (iter.Yield.emit(v * 2) |> make_sink(installs_ptr, seen_ptr));
     testing.expect_eq(3, installs);
     testing.expect_eq(246, seen);
 }
@@ -66,7 +66,7 @@ test "block closures explicitly contain their internal pipelines" {
     var seen: u32 = 0;
     let installs_ptr = &installs;
     let seen_ptr = &seen;
-    values.iterate() |> (v) -> {
+    values.iterate() |> v => {
         iter.Yield.emit(v * 2) |> make_sink(installs_ptr, seen_ptr);
     };
     testing.expect_eq(3, installs);
@@ -82,12 +82,24 @@ func fail_before_read() i32 uses {Read, Fault} {
 }
 
 test "a trailing catch protects the whole pipeline" {
-    let result = fail_before_read() |> () -> 42 catch Fault.raise(code) => code;
+    let result = fail_before_read() |> () => 42 catch Fault.raise(code) => code;
+    testing.expect_eq(7, result);
+}
+
+type Transform effect { apply(value: i32) i32; }
+
+func transform() i32 uses {Transform, Fault} {
+    Fault.raise(7);
+    return Transform.apply(1);
+}
+
+test "a trailing catch stays outside a bare parameter handler" {
+    let result = transform() |> x => x + 1 catch Fault.raise(code) => code;
     testing.expect_eq(7, result);
 }
 
 test "parentheses keep a catch inside an expression closure" {
-    let read: func () i32 = () -> (fail_before_read()
-        |> () -> 42 catch Fault.raise(code) => code);
+    let read: func () i32 = () => (fail_before_read()
+        |> () => 42 catch Fault.raise(code) => code);
     testing.expect_eq(7, read());
 }

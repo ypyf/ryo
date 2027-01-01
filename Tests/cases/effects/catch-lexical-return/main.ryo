@@ -72,7 +72,7 @@ test "nested catch returns preserve generic enclosing results" {
 test "catch inside a function literal returns from that literal" {
     var trace: i32 = 0;
     let _ = maybe_fail(true) catch _ => {
-        let action = (): i64 -> {
+        let action = (): i64 => {
             let _ = maybe_fail(true) catch _ => { return 42; };
             return 0;
         };

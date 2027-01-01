@@ -19,8 +19,8 @@ func main() {
     };
     let values = [_]u32{1, 2, 3};
     values.iterate()
-        |> (value) -> iter.Yield.emit(value * 2)
-        |> (value) -> Writer.write(value)
+        |> (value) => iter.Yield.emit(value * 2)
+        |> (value) => Writer.write(value)
         |> sink;
 }
 

@@ -368,7 +368,7 @@ instance Display for []u8 {
 instance[T: Display, N: usize] Display for [N]T {
     func format(self: Self, f: *Formatter) uses {io.Writer} {
         var previous = f.spec;
-        defer () -> { f.spec = previous; }();
+        defer () => { f.spec = previous; }();
         f.spec = default_format_spec;
         write_text(f, "[");
         var index: usize = 0;
@@ -625,7 +625,7 @@ const count_types(...T): usize = {
 pub func write[N: usize, T: Display](f: *Formatter, const template: [N]u8, args: ...T) uses {io.Writer} {
     const spec = checked_parse(template, count_types(...T));
     var previous = f.spec;
-    defer () -> { f.spec = previous; }();
+    defer () => { f.spec = previous; }();
 
     var slot: usize = 0;
     var position: usize = 0;

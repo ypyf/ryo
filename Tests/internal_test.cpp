@@ -248,7 +248,7 @@ TEST_CASE("effect inference propagates across long forward-reference chains")
         source += index + 1 < chain_length ? "step" + std::to_string(index + 1) + "(); }\n"
                                            : "Ask.value(); }\n";
     }
-    source += "func main() { let _ = step0() |> () -> 7; }\n";
+    source += "func main() { let _ = step0() |> () => 7; }\n";
     auto parsed = parse(Lexer::lex(source).tokens);
     REQUIRE(parsed.diagnostics.empty());
     REQUIRE(parsed.source.has_value());
@@ -613,6 +613,17 @@ TEST_CASE("unterminated character literals recover at the next line or end of fi
             CHECK(lexed.tokens.front().lexeme == "42");
         }
     }
+}
+
+TEST_CASE("function literal syntax accepts a bare parameter and requires the fat arrow")
+{
+    for (const auto *source :
+        { "func main() { let f = x => x + 1; }", "func main() { let f = (x) => x + 1; }" }) {
+        const auto parsed = ryo::compiler::parse(Lexer::lex(source).tokens);
+        CHECK(parsed.source.has_value());
+    }
+    const auto old = Lexer::lex("func main() { let f = (x) -> x + 1; }");
+    CHECK_FALSE(ryo::compiler::parse(old.tokens).source.has_value());
 }
 
 TEST_CASE("error is a reserved keyword")

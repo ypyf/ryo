@@ -1,5 +1,5 @@
 func invoke(f: func()) { f(); }
-func main() { invoke(() -> { panic(); }); }
+func main() { invoke(() => { panic(); }); }
 
 // RUN: build
 // RUN: execute

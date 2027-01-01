@@ -6,7 +6,7 @@ func read() i64 uses {Ask} {
 }
 
 func main() {
-    discard(read() |> () -> 41);
+    discard(read() |> () => 41);
 }
 
 // RUN: compile --emit=llvm-ir --opt-level=0

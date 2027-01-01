@@ -848,10 +848,11 @@ contextual_struct_literal ::= "{" [ field_init { "," field_init } [ "," ] ] "}"
 tuple_literal    ::= "()" | "(" expression "," [ expression { "," expression } [ "," ] ] ")"
 array_literal    ::= ( array_type | inferred_array_type )
                      "{" [ expression { "," expression } [ "," ] ] "}"
-function_literal ::= "(" [ literal_parameter_list ] ")" [ ":" return_type ]
-                     [ "uses" effect_set ] "->" ( logical_or | block )
-literal_parameter_list ::= literal_parameter { "," literal_parameter } [ "," ]
-literal_parameter ::= [ "const" ] identifier [ ":" type_expr ]
+function_literal ::= literal_signature "=>" ( logical_or | block )
+literal_signature ::= identifier
+                    | "(" [ literal_parameter_list ] ")" [ ":" return_type ] [ "uses" effect_set ]
+literal_parameter_list ::= literal_parameter { "," literal_parameter }
+literal_parameter ::= identifier [ ":" type_expr ]
 composite_conversion ::= ( array_type | slice_type | tuple_type | "(" pointer_type ")" ) "(" expression ")"
 slice_conversion ::= "[" "]" [ "const" ] type_expr "(" expression "," expression ")"
 field_init       ::= identifier ":" expression
@@ -881,18 +882,21 @@ A trailing `catch` applies to the entire pipeline, including when the first
 operand is a block. As a statement, `{ work(); } |> provider catch _ => ();`
 ends with a single semicolon after the catch clause.
 
-Function literals are ordinary function values with a function type. Their
-parameter and result types may be inferred from an expected function type, or
-written explicitly. The expression body and block body forms are equivalent:
+Function literals use `=>` between the signature and the body. A single
+parameter may omit parentheses when the signature consists of just its name.
+`x => x + 1` and `(x) => x + 1` are equivalent. Both forms use the expected
+function type to infer missing types. Use parentheses for zero or multiple
+parameters, explicit type annotations, or a `uses` clause.
 
 ```ryo
-const ascending: func (i32, i32) bool =
-    (a: i32, b: i32): bool -> a < b;
+let increment: func (i32) i32 = x => x + 1;
+let twice: func (i32) i32 = x => { return x * 2; };
+let zero: func () i32 = () => 0;
 
-const ascending: func (i32, i32) bool =
-    (a: i32, b: i32): bool -> {
-        return a < b;
-    };
+let ascending = (a: i32, b: i32): bool => a < b;
+let descending = (a: i32, b: i32): bool => {
+    return a > b;
+};
 ```
 
 An expression body returns the expression's value. A block body uses ordinary
@@ -900,10 +904,10 @@ function return rules, so a final expression statement does not implicitly
 return its value. Without an explicit return, normal completion returns `()`.
 An unparenthesized expression body ends before a following `|>` or `catch`.
 These suffixes apply to the enclosing expression. A chain such as
-`source |> (v) -> emit(v * 2) |> printer` therefore groups as
-`(source |> ((v) -> emit(v * 2))) |> printer`.
+`source |> v => emit(v * 2) |> printer` therefore groups as
+`(source |> (v => emit(v * 2))) |> printer`.
 To include a pipeline or `catch` inside an expression body, parenthesize the
-body, as in `(v) -> (work(v) |> handler)`, or use a block body with an explicit
+body, as in `v => (work(v) |> handler)`, or use a block body with an explicit
 return when a value is required. These rules apply to function literals in
 every expression context.
 

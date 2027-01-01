@@ -164,7 +164,7 @@ test "catch field and element updates preserve existing aliases" {
 
 test "a closure keeps its own captured value inside a lexical catch" {
     var value: i32 = 1;
-    let snapshot = (): i32 -> value;
+    let snapshot = (): i32 => value;
     let _ = maybe_fail(true) catch _ => {
         value = 2;
         testing.expect_eq(1, snapshot());

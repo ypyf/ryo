@@ -1,4 +1,4 @@
-func main() { while true { let f = (): () -> { break; }; break; } }
+func main() { while true { let f = (): () => { break; }; break; } }
 // RUN: build
 // EXIT: 1
 // STDERR-CONTAINS: "break"

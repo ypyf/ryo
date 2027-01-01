@@ -1,6 +1,6 @@
 type Compare[T] effect { less(a: T, b: T) bool; }
 func main() {
-    let value = (a, b) -> a < b;
+    let value = (a, b) => a < b;
 }
 // RUN: build
 // EXIT: 1

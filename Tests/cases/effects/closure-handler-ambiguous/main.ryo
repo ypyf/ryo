@@ -4,4 +4,4 @@
 type A effect { first() i32; }
 type B effect { second() i32; }
 func both() i32 uses {A, B} { return A.first() + B.second(); }
-func main() { both() |> () -> 1; }
+func main() { both() |> () => 1; }

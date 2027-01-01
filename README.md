@@ -68,7 +68,7 @@ func main() {
     defer file.close();
 
     values.iterate()
-        |> (v) -> iter.Yield.emit(Point{x: v.x * 2, y: v.y * 2})
+        |> v => iter.Yield.emit(Point{x: v.x * 2, y: v.y * 2})
         |> write_point_line
         |> file;
 }
