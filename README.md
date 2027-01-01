@@ -49,11 +49,6 @@ instance fmt.Display for Point {
     }
 }
 
-func write_point_line(value: Point) uses {io.Writer} {
-    var formatter = fmt.Formatter.new();
-    fmt.write(&formatter, "{}\n", value);
-}
-
 func main() {
     let values = [_]Point {
         Point{x: 1, y: 2},
@@ -69,7 +64,7 @@ func main() {
 
     values.iterate()
         |> v => iter.Yield.emit(Point{x: v.x * 2, y: v.y * 2})
-        |> write_point_line
+        |> v => fmt.format("{}\n", v)
         |> file;
 }
 ```
