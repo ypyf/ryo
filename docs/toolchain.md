@@ -41,9 +41,12 @@ overrides. Keep local IR names for textual LLVM output. Object emission may
 discard local names while preserving linkage names and requested debug data.
 
 1. Finalize [module storage](compiler-design.md#llvm-storage-representation)
-   and verify the module. For multiple units, order functions by decreasing
-   instruction count and distribute them round-robin. Bound the unit count by
-   the number of function definitions.
+   and verify the module. Before splitting, honor always-inline requests.
+   At optimized levels, run the LLVM inliner with all definitions available,
+   including direct calls exposed by provider specialization. This decision
+   is independent of the presence of inline hints. Order functions by
+   decreasing instruction count and distribute them round-robin. Bound the
+   unit count by the number of function definitions.
 2. Run `StripDeadPrototypesPass` on each partition before serialization.
    Preserve referenced imports. Submit each partition as soon as its bitcode
    is ready. Only serialized bitcode crosses LLVM context boundaries.

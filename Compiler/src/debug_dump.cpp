@@ -654,8 +654,8 @@ std::string dump_mir(const MirProgram &program, MirDumpStage stage,
         }
         for (const auto &cleanup : function.cleanups) {
             out << "  cleanup slot=#" << cleanup.pending << " scope=#" << cleanup.scope;
-            if (cleanup.action)
-                out << " action=#" << *cleanup.action;
+            for (const auto action : cleanup.actions)
+                out << " action=#" << action;
             if (cleanup.panic)
                 out << " panic";
             out << '\n';
@@ -690,6 +690,8 @@ std::string dump_mir(const MirProgram &program, MirDumpStage stage,
                 }
                 if (instruction.destination.has_value())
                     out << " dest=#" << *instruction.destination;
+                if (instruction.closure_value.has_value())
+                    out << " closure-value=%" << *instruction.closure_value;
                 if (instruction.property_projection.has_value())
                     out << " projection="
                         << property_projection_text(*instruction.property_projection);

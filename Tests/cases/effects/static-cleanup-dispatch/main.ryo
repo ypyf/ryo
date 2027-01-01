@@ -1,0 +1,63 @@
+import "std/testing";
+
+type Trace effect { append(digit: u64); mark(); }
+type Log struct { digits: u64 }
+instance Trace for Log {
+    func append(self: *Self, digit: u64) { self.digits = self.digits * 10 + digit; }
+    func mark(self: *Self) { self.digits = self.digits * 10 + 9; }
+}
+
+type Finish effect { record(digit: u64); }
+type Forward struct {}
+instance Finish for Forward {
+    control record(self: Self, digit: u64) uses {Trace} {
+        Trace.append(digit);
+        return resume();
+    }
+}
+
+type Fault error { fail(); }
+func write(digit: u64) uses {Trace} {
+    Trace.mark();
+    Trace.append(digit);
+}
+
+func work(mode: u64) uses {Trace, Finish, Fault} {
+    defer write(mode);
+    defer Finish.record(3);
+    defer Trace.append(2);
+    if mode == 0 { return; }
+    if mode == 1 { Fault.fail(); }
+    Trace.append(1);
+}
+
+func main() {
+    var log = Log{digits: 0};
+    var i: u64 = 0;
+    while i < 3 {
+        work(i) |> Forward{} |> log catch Fault.fail() => ();
+        i += 1;
+    }
+    if log.digits != 2390239112392 { panic(); }
+    {
+        defer Trace.mark();
+        defer Trace.append(4);
+        if i == 3 { Fault.fail(); }
+    } |> log catch Fault.fail() => ();
+    if log.digits != 239023911239249 { panic(); }
+}
+
+test "cleanup runs before an error leaves a body without normal completion" {
+    var log = Log{digits: 0};
+    {
+        defer Trace.mark();
+        defer Trace.append(4);
+        Fault.fail();
+    } |> log catch Fault.fail() => ();
+    testing.expect_eq(49, log.digits);
+}
+
+// RUN: test
+// RUN: run --opt-level=0
+// RUN: run --release
+// RUN: compile --emit=llvm-ir --opt-level=0

@@ -1,0 +1,50 @@
+import "std/testing";
+
+type Query effect { get() i64; suspend wait() i64; }
+type Source struct { value: i64 }
+instance Query for Source {
+    control get(self: Self) {
+        let first = resume(self.value);
+        let second = first;
+        return second;
+    }
+    func wait(self: Self) i64 { return self.value; }
+}
+
+type Borrow effect { get() *i64; }
+type Cell struct { data: i64 }
+instance Borrow for Cell {
+    control get(self: *Self) { return resume(&self.data); }
+}
+
+func read() i64 uses {Query} { return Query.get() * 2; }
+func update() uses {Borrow} { *Borrow.get() = 17; }
+
+func main() {
+    if (read() |> Source{value: 21}) != 42 { panic(); }
+    var cell = Cell{data: 4};
+    update() |> cell;
+    if cell.data != 17 { panic(); }
+}
+
+type Observe struct { value: i64 }
+instance Query for Observe {
+    control get(self: *Self) {
+        let result = resume(self.value);
+        self.value = result;
+        return result;
+    }
+    func wait(self: *Self) i64 { return self.value; }
+}
+
+test "a store after resume observes the completed body result" {
+    var observer = Observe{value: 5};
+    let result = read() |> observer;
+    testing.expect_eq(10, result);
+    testing.expect_eq(10, observer.value);
+}
+
+// RUN: test
+// RUN: run --opt-level=0
+// RUN: run --release
+// RUN: compile --emit=llvm-ir --opt-level=0

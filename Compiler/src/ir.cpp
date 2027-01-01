@@ -207,9 +207,11 @@ private:
                 call.result.reset();
                 // Exit-time dispatch must respect the current dynamic masks.
                 call.static_handler.reset();
+                // Keep the registration environment as the cleanup's static
+                // dispatch boundary. The runtime effect context still carries
+                // the dynamic outer environment for providers not proven here.
                 call.handler_scopes = cleanup.handler_scopes;
-                if (!mir_.cleanups[index].action)
-                    mir_.cleanups[index].action = call.id;
+                mir_.cleanups[index].actions.push_back(call.id);
                 mir_.blocks[current_].instructions.push_back(std::move(call));
             },
             [&] { terminate_panic(); });
@@ -301,8 +303,8 @@ private:
     std::vector<LoopTargets> loops_;
     std::vector<TypeId> handle_result_types_;
     std::vector<std::vector<ActiveHandler>> active_handlers_;
-    // Registration-time call recipes stay in the lowerer. MIR records only a
-    // concrete action instruction and the slots containing its saved operands.
+    // MIR tracks the emitted invocations and their shared argument slots.
+    // Registration-time prototypes stay in the lowerer.
     std::vector<MirInstruction> cleanup_prototypes_;
     SourceSpan active_span_;
 
@@ -4474,8 +4476,7 @@ static bool has_deferred_effects(const HIRTypeTable &types, const std::vector<Ty
         effects, [&](TypeId effect) { return effect_has_deferred_operation(types, effect); });
 }
 
-static bool is_deferred_operation(
-    const HIRTypeTable &types, TypeId effect, std::string_view operation)
+bool is_deferred_operation(const HIRTypeTable &types, TypeId effect, std::string_view operation)
 {
     if (effect >= types.records.size())
         return false;
@@ -4833,6 +4834,9 @@ void analyze_mir_continuations(MirProgram &program)
                             for (const auto value : edge.arguments)
                                 used_after.insert(value);
                     }
+                    for (const auto &instruction : candidate.instructions)
+                        if (instruction.closure_value)
+                            used_after.insert(*instruction.closure_value);
                 };
                 collect(block, index + 1);
                 for (const auto id : flow.reachable_from(resume_blocks.at(suspension.id)))
@@ -5142,6 +5146,7 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
             if (slot && *slot >= function.slots.size())
                 diagnose(function.id, 0, { }, "MIR cleanup has an unknown unwind slot");
         std::unordered_set<SlotId> cleanup_slots;
+        std::unordered_map<NodeId, std::size_t> cleanup_actions;
         for (const auto &cleanup : function.cleanups) {
             if (cleanup.pending >= function.slots.size()
                 || !cleanup_slots.insert(cleanup.pending).second
@@ -5150,26 +5155,11 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
             for (const auto slot : cleanup.arguments)
                 if (slot >= function.slots.size())
                     diagnose(function.id, 0, { }, "MIR cleanup argument refers to an unknown Slot");
-            if (!cleanup.panic) {
-                if (function.logical_return_type && cleanup.action)
-                    diagnose(function.id, 0, { }, "MIR error lowering retains a cleanup recipe");
-                if (!function.logical_return_type && cleanup.action) {
-                    const auto action
-                        = std::ranges::find_if(function.blocks, [&](const auto &block) {
-                              return std::ranges::any_of(
-                                  block.instructions, [&](const auto &instruction) {
-                                      return instruction.id == *cleanup.action
-                                          && (instruction.opcode == MirOpcode::Call
-                                              || instruction.opcode == MirOpcode::IndirectCall
-                                              || instruction.opcode == MirOpcode::Perform
-                                              || instruction.opcode == MirOpcode::DiagnosticFormat);
-                                  });
-                          });
-                    if (action == function.blocks.end())
-                        diagnose(
-                            function.id, 0, { }, "MIR cleanup action is not an executable call");
-                }
-            }
+            if (function.logical_return_type && !cleanup.actions.empty())
+                diagnose(function.id, 0, { }, "MIR error lowering retains a cleanup recipe");
+            for (const auto id : cleanup.actions)
+                if (!cleanup_actions.emplace(id, cleanup.arguments.size()).second)
+                    diagnose(function.id, 0, { }, "MIR cleanup action has multiple registrations");
         }
         std::unordered_set<SlotId> parameters;
         for (const auto slot : function.parameter_slots) {
@@ -5184,6 +5174,17 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                     diagnose(function.id, block.id, block.span,
                         "MIR block parameter has an unknown type");
             for (const auto &instruction : block.instructions) {
+                if (const auto action = cleanup_actions.find(instruction.id);
+                    action != cleanup_actions.end()) {
+                    if (instruction.operands.size() != action->second
+                        || (instruction.opcode != MirOpcode::Call
+                            && instruction.opcode != MirOpcode::IndirectCall
+                            && instruction.opcode != MirOpcode::Perform
+                            && instruction.opcode != MirOpcode::DiagnosticFormat))
+                        diagnose(function.id, block.id, instruction.span,
+                            "MIR cleanup action does not match its saved arguments");
+                    cleanup_actions.erase(action);
+                }
                 if (instruction.type >= program.types.records.size())
                     diagnose(function.id, block.id, instruction.span,
                         "MIR instruction has an unknown type");
@@ -5318,6 +5319,8 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                         "MIR layout query requires one type argument");
             }
         }
+        if (!cleanup_actions.empty())
+            diagnose(function.id, 0, { }, "MIR cleanup registration refers to an unknown action");
     }
     if (!result.valid())
         return result;
@@ -6226,11 +6229,23 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                 }
                 if (instruction.opcode == MirOpcode::Call && instruction.callee.has_value()) {
                     if (const auto *callee = lookup_function(*instruction.callee)) {
+                        if (instruction.closure_value.has_value()) {
+                            const auto closure_type = value_type(*instruction.closure_value);
+                            const auto closure_record = closure_type
+                                ? &program.types.records[types.resolve_alias(*closure_type)]
+                                : nullptr;
+                            if (closure_record == nullptr
+                                || closure_record->kind != HIRType::Kind::Function
+                                || !callee->closure)
+                                diagnose(function.id, block.id, instruction.span,
+                                    "MIR direct closure call has an invalid closure value");
+                        }
                         if (instruction.generic_arguments.size()
                             != callee->generic_parameters.size())
                             diagnose(function.id, block.id, instruction.span,
                                 "MIR call has an incomplete generic argument list");
-                        for (std::size_t index = 0; index < instruction.operands.size()
+                        const auto first = instruction.closure_value ? 1U : 0U;
+                        for (std::size_t index = 0; index + first < instruction.operands.size()
                             && index < callee->parameter_slots.size();
                             ++index) {
                             const auto parameter_type
@@ -6244,7 +6259,7 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                                     ? *parameter_type
                                     : substitute_generic(
                                           *parameter_type, *callee, instruction.generic_arguments);
-                                const auto actual = value_type(instruction.operands[index]);
+                                const auto actual = value_type(instruction.operands[index + first]);
                                 const bool matches = actual.has_value()
                                     && equivalent_under_constraints(
                                         *actual, expected, equivalent_under_constraints);
@@ -6557,6 +6572,8 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                         check_use(operand, block.id, i, instruction.span);
                     }
                 }
+                if (instruction.closure_value)
+                    check_use(*instruction.closure_value, block.id, i, instruction.span);
                 const auto check_slot = [&](SlotId id) {
                     if (id >= function.slots.size())
                         return;
@@ -6618,9 +6635,11 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                 if (instruction.opcode == MirOpcode::Call && instruction.callee.has_value()) {
                     if (const auto *callee = lookup_function(*instruction.callee); callee
                         && (instruction.operands.size() < callee->parameter_slots.size()
+                                    + (instruction.closure_value ? 1U : 0U)
                             || (!callee->c_variadic
                                 && instruction.operands.size()
-                                    != callee->parameter_slots.size()))) {
+                                    != callee->parameter_slots.size()
+                                        + (instruction.closure_value ? 1U : 0U)))) {
                         diagnose(function.id, block.id, instruction.span,
                             "MIR call argument count does not match its callee");
                     }

@@ -3873,11 +3873,17 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
             : function_abis_.at(*instruction.callee);
         Value *callee = indirect ? operand(0) : functions_.at(*instruction.callee);
         Value *environment = nullptr;
-        if (abi.closure && indirect) {
-            environment = builder_.CreateExtractValue(callee, { 1 });
-            callee = builder_.CreateExtractValue(callee, { 0 });
+        if (abi.closure) {
+            if (indirect) {
+                environment = builder_.CreateExtractValue(callee, { 1 });
+                callee = builder_.CreateExtractValue(callee, { 0 });
+            } else if (instruction.closure_value) {
+                auto closure = typed_value(
+                    *instruction.closure_value, value_type_ids_.at(*instruction.closure_value));
+                environment = builder_.CreateExtractValue(closure, { 1 });
+            }
         }
-        const std::size_t first = indirect ? 1 : 0;
+        const std::size_t first = indirect || instruction.closure_value.has_value() ? 1 : 0;
         auto *pointer = PointerType::getUnqual(context_);
         std::vector<Value *> arguments;
         if (abi.effect_context) {

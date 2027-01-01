@@ -7,6 +7,7 @@
 #include <map>
 #include <ranges>
 #include <set>
+#include <unordered_map>
 #include <utility>
 
 namespace ryo::compiler {
@@ -60,7 +61,7 @@ private:
                         [&](auto scope) { return catches.contains(scope); });
             }
             for (auto &cleanup : function.cleanups) {
-                cleanup.action.reset();
+                cleanup.actions.clear();
                 std::erase_if(
                     cleanup.handler_scopes, [&](auto scope) { return catches.contains(scope); });
             }
@@ -194,18 +195,16 @@ private:
 
     void prepare_cleanups()
     {
-        for (const auto &cleanup : function_.cleanups) {
-            if (cleanup.panic || !cleanup.action)
-                continue;
-            for (const auto &candidate : function_.blocks) {
-                const auto action = std::ranges::find(
-                    candidate.instructions, *cleanup.action, &MirInstruction::id);
-                if (action != candidate.instructions.end()) {
-                    cleanup_actions_.emplace(cleanup.pending, *action);
-                    break;
-                }
-            }
-        }
+        std::unordered_map<NodeId, SlotId> recipes;
+        for (const auto &cleanup : function_.cleanups)
+            if (!cleanup.actions.empty())
+                recipes.emplace(cleanup.actions.front(), cleanup.pending);
+        if (recipes.empty())
+            return;
+        for (const auto &candidate : function_.blocks)
+            for (const auto &action : candidate.instructions)
+                if (const auto found = recipes.find(action.id); found != recipes.end())
+                    cleanup_actions_.emplace(found->second, action);
     }
 
     MirBlock &block(BlockId id)
@@ -628,6 +627,8 @@ void ErrorLowering::FunctionLowering::cleanup(const std::optional<NodeId> &targe
                 deferred.operands.clear();
                 for (const auto argument : cleanup.arguments)
                     deferred.operands.push_back(read(argument));
+                if (deferred.closure_value && !deferred.operands.empty())
+                    deferred.closure_value = deferred.operands.front();
                 if (owner_.raises(deferred)) {
                     store(error_slot_, error(deferred));
                     branch(route(owner_.operation(deferred), deferred.handler_scopes));

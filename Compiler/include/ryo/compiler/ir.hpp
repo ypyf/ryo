@@ -9,6 +9,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -463,6 +464,9 @@ struct MirInstruction {
     std::vector<SlotId> slots = { };
     std::vector<DeclarationId> members = { };
     std::optional<FunctionId> callee = std::nullopt;
+    // A direct call produced from a known closure value keeps the original
+    // function value here so the backend can pass its captured environment.
+    std::optional<ValueId> closure_value = std::nullopt;
     std::optional<HIRInterfaceCall> interface_call = std::nullopt;
     std::vector<GenericArgument> generic_arguments = { };
     // Type operands are used by type-level intrinsics such as sizeof/alignof.
@@ -575,8 +579,9 @@ struct MirCleanup {
     ScopeId scope = 0;
     std::vector<NodeId> handler_scopes;
     bool panic = false;
-    // The concrete call instruction used as the action's lowering recipe.
-    std::optional<NodeId> action;
+    // All exits share the same argument slots and concrete call signature.
+    // Error lowering uses the first invocation as its recipe.
+    std::vector<NodeId> actions;
     std::vector<SlotId> arguments;
 };
 
@@ -651,6 +656,9 @@ struct MirProgram {
 };
 
 [[nodiscard]] std::vector<DiagnosticRecord> collect_monomorphized_mir(MirProgram &program);
+
+[[nodiscard]] bool is_deferred_operation(
+    const HIRTypeTable &types, TypeId effect, std::string_view operation);
 
 // Specializes proved tail-resuming providers before continuation construction.
 void simplify_mir_effects(MirProgram &program);

@@ -169,9 +169,12 @@ does not interpret a handler function's final statement.
 
 Initial MIR construction and error lowering share the cleanup emission
 protocol in `control_flow.hpp`. It tests the pending flag, clears it before
-executing the action, and continues only on normal completion. Each phase owns
-its deferred-call transformation and panic propagation. Scope selection and
-dynamic handler masks remain explicit at the calling site.
+executing the action, and continues only on normal completion. MIR records
+the invocation IDs for normal and unwind exits together with their shared
+argument slots. Provider specialization updates all copies and their argument
+layout together. Error lowering uses the first invocation as the recipe for
+error exits, then discards the IDs. Scope selection and dynamic handler masks
+remain explicit at the calling site.
 
 ## Compile-time evaluation
 

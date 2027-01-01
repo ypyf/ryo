@@ -295,35 +295,49 @@ within the iteration. Recursive dependencies continue to a fixed point, and
 convergence compares against the rows at the start of the iteration. Dependency
 discovery uses resolved semantic targets and remains within type checking.
 
-Handlers and statically resolved operations are lowered to direct calls and
-explicit control flow. Pure calls and handlers that immediately resume carry
-no implicit effect context. A continuation is materialized only when non-tail
-resumption or live cleanup requires it.
+After monomorphization, MIR computes the operations that can escape each
+function. The analysis reaches a fixed point across direct calls and handler
+dependencies. It matches the concrete effect, operation and generic arguments.
+A catch removes only the operations it covers. Handler selection masks the
+chosen installation of that effect while keeping outer providers and sibling
+effects available. Calls through function values and external functions retain
+their checked effect bounds when the individual operations are unknown.
+When MIR proves that a function value has one non-escaping target, it reuses
+that target's complete operation-sensitive requirement summary. This keeps
+generic operation arguments and provider identity available to later
+specialization without changing the checked function type.
 
-A function value's calling convention follows its checked function type.
-Internal handlers may require effect state even when no effect escapes the
-function. The backend adapts that implementation calling convention at the
-function-value boundary without adding effects to the checked type.
+A direct implementation returns the input of a tail `resume`. Every normal
+return must forward the continuation result unchanged. Same-block copies
+through private local storage preserve that result. Taking the address of
+handler-owned storage, creating a capturing closure, or leaving a pending
+cleanup requires retaining the handler frame. An address into a caller-owned
+object can survive the handler. The suspension check applies to the selected
+operation, so a synchronous operation may be specialized even when another
+operation of that effect declares `suspend`.
 
-Provider specialization recomputes remaining effect requirements across the
-specialized call graph. Requirements introduced by a selected handler are
-included in that computation and are resolved against available outer
-providers. Requirements without a static provider remain on the specialized
-function boundary and propagate through callers. Generic MIR is concretized
-before provider specialization, so provider selection and requirement
-calculation use concrete effect identities.
+MIR specializes direct calls with explicit provider parameters. The cache key
+includes masking depth and which operations share a receiver. Recursive calls
+can reuse the same specialization. Repeated installations that would grow the
+environment without bound leave deeper forwarding dynamic. A direct operation
+must resolve all ordinary effects introduced by its implementation, including
+those of forwarded operations. An adapter that forwards its arguments and
+result unchanged can call the underlying effect-free implementation directly.
 
-The computation reaches a fixed point across direct calls and handler
-dependencies, including recursive call graphs. Indirect calls and external
-functions retain their checked signature requirements when their operation
-sets cannot be determined. Recalculation changes implementation requirements
-without weakening source-level `uses` bounds or function-value signatures.
+Deferred calls use the [exit-time environment](defer.md#call-and-effect-environment).
+MIR specializes each cleanup invocation after proving that the invocation
+cannot transfer control to an ordinary handler outside its exit environment.
+Unrelated suspending operations in the body do not block this proof. The saved
+receiver is the value already evaluated for the installation. All exits share
+its argument slot.
 
-Remaining requirements are operation-sensitive. A catch removes only the
-operations it covers, and requirements introduced by a catch clause are
-evaluated outside that catch. Provider dispatch masks the selected effect
-installation while preserving access to other active providers. Specialization
-must preserve these rules even when a handler introduces additional effects.
+MIR recomputes escaping requirements after specialization and removes a
+boundary only when all reachable calls and operations within it complete
+synchronously under their path's concrete provider environment and a normal
+completion value exists. Unreachable blocks do not keep a handler frame alive.
+Source-level `uses` bounds and function types stay unchanged. A function
+value's calling convention follows its checked type. The backend adapts
+internal effect state at that boundary.
 
 Error operations are non-resumable. A concrete operation transfers its typed
 payload directly to the nearest matching catch or outward through an enclosing

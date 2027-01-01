@@ -1,0 +1,16 @@
+import "std/testing";
+
+func add(left: i32, right: i32) i32 { return left + right; }
+
+func invoke(callback: func(i32, i32) i32) i32 { return callback(3, 4); }
+
+func main() { }
+
+test "function values propagate through private slots" {
+    let first: func(i32, i32) i32 = add;
+    let second: func(i32, i32) i32 = first;
+    testing.expect_eq(7, invoke(second));
+}
+
+// RUN: test
+// RUN: run --release
