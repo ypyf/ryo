@@ -27,16 +27,19 @@ extern "C" func c_trunc(value: f64) f64 as "trunc";
 extern "C" func c_round(value: f64) f64 as "round";
 extern "C" func c_fmod(x: f64, y: f64) f64 as "fmod";
 
+@inline
 pub func abs(value: f64) f64 {
     if value < 0 { return -value; }
     return value;
 }
 
+@inline
 pub func min(x: f64, y: f64) f64 {
     if x < y { return x; }
     return y;
 }
 
+@inline
 pub func max(x: f64, y: f64) f64 {
     if x > y { return x; }
     return y;

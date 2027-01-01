@@ -5,6 +5,8 @@
 
 namespace ryo::compiler {
 
+enum class InlinePolicy : std::uint8_t { Default, Hint, Always, Never };
+
 // The checking phase owns the correspondence between source declarations and
 // semantic symbols. HIR/MIR retain only the symbol identities.
 struct SourceBindings {
@@ -17,6 +19,7 @@ struct SourceBindings {
     std::unordered_map<SymbolId, GenericParameter> generic_parameters;
     std::unordered_map<const Parameter *, SymbolId> constant_parameters;
     std::unordered_map<const FuncDecl *, FunctionId> functions;
+    std::unordered_map<const FuncDecl *, InlinePolicy> inline_policies;
     std::unordered_map<SymbolId, ConstraintSet> bounds;
     void append_bounds(ConstraintSet &target, const std::vector<GenericParameter> &parameters,
         const HIRTypeTable &types) const

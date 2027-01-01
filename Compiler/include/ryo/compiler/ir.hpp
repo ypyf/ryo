@@ -295,6 +295,7 @@ struct HIRFunction {
     std::vector<TypeId> effect_bounds;
     std::vector<NodeId> body;
     bool is_private = false;
+    InlinePolicy inline_policy = InlinePolicy::Default;
     FunctionRole role = FunctionRole::Ordinary;
     std::optional<TestOrigin> test_origin;
     std::optional<std::string> external_symbol;
@@ -585,6 +586,7 @@ struct MirFunction {
     FunctionId id = 0;
     DeclarationId declaration = 0;
     std::string name;
+    InlinePolicy inline_policy = InlinePolicy::Default;
     FunctionRole role = FunctionRole::Ordinary;
     std::optional<TestOrigin> test_origin;
     std::optional<std::string> external_symbol;

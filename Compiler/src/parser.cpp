@@ -395,6 +395,25 @@ private:
         return conditional;
     }
 
+    bool parse_attributes(std::vector<AttributeSyntax> &attributes)
+    {
+        while (at("@")) {
+            const auto &start = current();
+            ++position_;
+            auto name = take_name();
+            if (!name)
+                return false;
+            std::optional<std::string> argument;
+            if (consume("(")) {
+                argument = take_name();
+                if (!argument || !expect(")"))
+                    return false;
+            }
+            attributes.push_back({ std::move(*name), std::move(argument), span_from(start) });
+        }
+        return true;
+    }
+
     bool parse_top_decl(SourceFile &source)
     {
         if (at("test")) {
@@ -422,6 +441,9 @@ private:
             source.tests.push_back(std::move(test));
             return true;
         }
+        std::vector<AttributeSyntax> attributes;
+        if (!parse_attributes(attributes))
+            return false;
         const auto &visibility_start = current();
         const bool is_private = !consume("pub");
         ExprPtr alignment;
@@ -449,6 +471,11 @@ private:
                 report("expected `func` after external symbol");
                 return false;
             }
+        }
+        if (!attributes.empty() && !at("func") && !at("extern") && !at("export")
+            && !(at("pub") && at_next("func"))) {
+            report("expected a function declaration after attributes");
+            return false;
         }
         if (at("var") || at("let") || at("const")) {
             if (alignment && at("const")) {
@@ -531,6 +558,9 @@ private:
                 std::move(*target), std::move(generic_parameters), std::move(parameter_constraints),
                 span_from(start), source.declarations.size() });
             while (!at("}") && !at_end()) {
+                std::vector<AttributeSyntax> member_attributes;
+                if (!parse_attributes(member_attributes))
+                    return false;
                 const auto &member_visibility_start = current();
                 if (consume("pub")) {
                     report_with_note("`pub` cannot be used on an instance member",
@@ -547,6 +577,7 @@ private:
                 if (!member)
                     return false;
                 member->instance = instance;
+                member->attributes = std::move(member_attributes);
                 source.declarations.push_back(TopDecl { std::move(*member) });
             }
             if (!expect("}"))
@@ -560,6 +591,7 @@ private:
             auto function = parse_func_decl(is_private, external_decl, false, export_decl);
             if (!function.has_value())
                 return false;
+            function->attributes = std::move(attributes);
             if (external_decl) {
                 function->external_c_abi = true;
                 if (!function->external_symbol.has_value())
@@ -615,6 +647,8 @@ private:
         while (!at("}") && !at_end()) {
             const auto member_start = current();
             InterfaceMethod operation;
+            if (!parse_attributes(operation.attributes))
+                return std::nullopt;
             operation.is_private = !consume("pub");
             operation.is_suspending = consume("suspend");
             auto operation_name = take_name(true);
@@ -820,13 +854,17 @@ private:
             if (!expect("{"))
                 return std::nullopt;
             while (!at("}") && !at_end()) {
-                if (at("func") || (at("pub") && at_next("func"))) {
+                if (at("@") || at("func") || (at("pub") && at_next("func"))) {
+                    std::vector<AttributeSyntax> attributes;
+                    if (!parse_attributes(attributes))
+                        return std::nullopt;
                     auto method = parse_func_decl(!consume("pub"));
                     if (!method)
                         return std::nullopt;
                     method->method_owner = std::make_shared<TypeExpr>();
                     method->method_owner->name = declaration.name;
                     method->method_owner->span = name_span;
+                    method->attributes = std::move(attributes);
                     methods.push_back(std::move(*method));
                 } else if (declaration.kind == TypeDecl::Kind::Struct) {
                     const auto field_start = current();
@@ -900,16 +938,20 @@ private:
             }
             while (!at("}") && !at_end()) {
                 const auto member_start = current();
+                std::vector<AttributeSyntax> attributes;
+                if (!parse_attributes(attributes))
+                    return std::nullopt;
                 const bool public_method = consume("pub");
                 bool method_declaration = lookahead(1).lexeme == "(";
                 if (lookahead(1).lexeme == "[") {
                     method_declaration = followed_by_call(position_ + 1, "[", "]");
                 }
-                if (method_declaration) {
+                if (method_declaration || !attributes.empty()) {
                     auto member_name = take_name(true);
                     if (!member_name)
                         return std::nullopt;
                     InterfaceMethod method;
+                    method.attributes = std::move(attributes);
                     method.name = std::move(*member_name);
                     method.is_private = !public_method;
                     if (consume("[")) {
@@ -1046,7 +1088,8 @@ private:
         bool is_private, bool external = false, bool control = false, bool exported = false)
     {
         const auto start = current();
-        expect(control ? "control" : "func");
+        if (!expect(control ? "control" : "func"))
+            return std::nullopt;
         FuncDecl declaration;
         declaration.is_control = control;
         declaration.is_private = is_private;

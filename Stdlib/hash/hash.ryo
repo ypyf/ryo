@@ -10,12 +10,14 @@ pub type Hash interface {
 pub type DefaultHasher struct {
     state: u64,
 
+    @inline(always)
     pub func new() Self {
         return Self{state: 0x9e3779b97f4a7c15};
     }
 }
 
 instance Hasher for DefaultHasher {
+    @inline(always)
     func finish(self: *const Self) u64 {
         return self.state;
     }

@@ -9,18 +9,22 @@ import { Option.Some, Option.None } from "std/option";
 pub type HashSet[K: hash.Hash] struct {
     entries: hashmap.HashMap[K, ()],
 
+    @inline(always)
     pub func new() Self {
         return Self{entries: hashmap.HashMap.new()};
     }
 
+    @inline
     pub func len(self: Self) usize {
         return self.entries.len();
     }
 
+    @inline
     pub func is_empty(self: Self) bool {
         return self.entries.is_empty();
     }
 
+    @inline
     pub func contains(self: Self, key: K) bool {
         return self.entries.contains_key(key);
     }

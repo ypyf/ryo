@@ -23,6 +23,7 @@ pub type HashMap[K: hash.Hash, V] struct {
     length: usize,
     cap: usize,
 
+    @inline(always)
     pub func new() Self {
         return Self{
             entries: nil,
@@ -32,14 +33,17 @@ pub type HashMap[K: hash.Hash, V] struct {
         };
     }
 
+    @inline
     pub func len(self: Self) usize {
         return self.length;
     }
 
+    @inline
     pub func capacity(self: Self) usize {
         return self.cap;
     }
 
+    @inline
     pub func is_empty(self: Self) bool {
         return self.length == 0;
     }

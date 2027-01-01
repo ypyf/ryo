@@ -3346,10 +3346,44 @@ TypeChecker::ModuleMemberResolution TypeChecker::resolve_module_member(
     return result;
 }
 
+// Consult excluded declarations only after normal lookup fails. They never
+// shadow a binding or participate in method selection.
+bool TypeChecker::diagnose_test_only(
+    const SymbolKey &key, std::size_t file, SourceSpan span, std::string_view owner)
+{
+    for (const auto &function : excluded_functions_) {
+        if (function.key != key || function.owner != owner
+            || (function.is_private && module_key(file) != key.module))
+            continue;
+        report(file,
+            std::format("test-only {} `{}` is unavailable outside test mode",
+                owner.empty() ? "function" : "method", key.name),
+            span);
+        return true;
+    }
+    return false;
+}
+
+bool TypeChecker::diagnose_test_method(const HIRType &receiver, const Expr &selector)
+{
+    const auto *owner = type_ref(resolve_alias(receiver));
+    return owner
+        && diagnose_test_only(local_symbol_key(selector.value, owner->file_index), current_file_,
+            selector.span, owner->declaration->name);
+}
+
+void TypeChecker::report_unresolved_name(const std::string &name, SourceSpan span)
+{
+    if (!diagnose_test_only(local_symbol_key(name, current_file_), current_file_, span))
+        report(current_file_, "unresolved name `" + name + "`", span);
+}
+
 bool TypeChecker::check_module_member(const ModuleMemberResolution &member,
     std::string_view qualifier, std::string_view name, std::size_t file, SourceSpan span)
 {
     if (member.state == ModuleMemberResolution::State::Missing) {
+        if (diagnose_test_only(qualified_symbol(qualifier, name, file), file, span))
+            return false;
         report(file,
             "module `" + std::string(qualifier) + "` has no member `" + std::string(name) + "`",
             span);
@@ -3844,11 +3878,104 @@ void TypeChecker::validate_effect_implementations()
     }
 }
 
+TypeChecker::FunctionAttributes TypeChecker::check_function_attributes(
+    const FuncDecl &function, std::size_t file)
+{
+    FunctionAttributes result;
+    for (const auto &attribute : function.attributes) {
+        const auto &name = attribute.name;
+        if (name != "inline" && name != "test") {
+            report(file, "unknown function attribute `@" + name + "`", attribute.span);
+            continue;
+        }
+        if (function.external_symbol || function.export_symbol || function.is_control) {
+            report(file, "`@" + name + "` requires a Ryo function or method definition",
+                attribute.span);
+            continue;
+        }
+        if (name == "test") {
+            if (result.test_only)
+                report(file, "duplicate `@test` attribute", attribute.span);
+            else if (attribute.argument)
+                report(file, "`@test` takes no arguments", attribute.span);
+            else
+                result.test_only = true;
+        } else if (result.inline_policy != InlinePolicy::Default)
+            report(file, "duplicate `@inline` attribute", attribute.span);
+        else if (!attribute.argument)
+            result.inline_policy = InlinePolicy::Hint;
+        else if (*attribute.argument == "always")
+            result.inline_policy = InlinePolicy::Always;
+        else if (*attribute.argument == "never")
+            result.inline_policy = InlinePolicy::Never;
+        else
+            report(file, "expected `always` or `never` in `@inline`", attribute.span);
+    }
+    return result;
+}
+
 void TypeChecker::collect_declarations()
 {
-    // Append wrappers before taking pointers into each declaration vector.
-    // Only source declarations participate in module lookup.
-    for (auto &file : files_) {
+    // Validate attributes and remove test-only declarations before building the
+    // ordinary symbol table. Parser retains the raw attribute syntax only.
+    for (std::size_t index = 0; index < files_.size(); ++index) {
+        auto &file = files_[index];
+        std::vector<TopDecl> declarations;
+        declarations.reserve(file.declarations.size());
+        std::vector<std::pair<std::size_t, InlinePolicy>> policies;
+        std::vector<std::size_t> removed;
+        const auto check_signatures = [&](const std::vector<InterfaceMethod> &members) {
+            for (const auto &member : members)
+                for (const auto &attribute : member.attributes)
+                    report(index, "function attributes require a definition", attribute.span);
+        };
+        for (std::size_t old_index = 0; old_index < file.declarations.size(); ++old_index) {
+            auto &top = file.declarations[old_index];
+            if (const auto *type = std::get_if<TypeDecl>(&top.value))
+                check_signatures(type->interface_methods);
+            if (const auto *effect = std::get_if<EffectDecl>(&top.value))
+                check_signatures(effect->operations);
+            const auto *function = std::get_if<FuncDecl>(&top.value);
+            if (!function || function->attributes.empty()) {
+                declarations.push_back(std::move(top));
+                continue;
+            }
+            const auto attributes = check_function_attributes(*function, index);
+            if (attributes.test_only && !test_mode_) {
+                excluded_functions_.push_back({ local_symbol_key(function->name, index),
+                    function->method_owner   ? function->method_owner->name
+                        : function->instance ? function->instance->target.name
+                                             : std::string { },
+                    function->is_private });
+                removed.push_back(old_index);
+                continue;
+            }
+            declarations.push_back(std::move(top));
+            if (attributes.inline_policy != InlinePolicy::Default)
+                policies.emplace_back(declarations.size() - 1, attributes.inline_policy);
+        }
+        if (!removed.empty()) {
+            file.declarations = std::move(declarations);
+            for (auto &instance : file.instances) {
+                const auto old_first = instance->first_member;
+                const auto old_end = old_first + instance->member_count;
+                const auto first_removed = static_cast<std::size_t>(
+                    std::ranges::lower_bound(removed, old_first) - removed.begin());
+                const auto end_removed = static_cast<std::size_t>(
+                    std::ranges::lower_bound(removed, old_end) - removed.begin());
+                if (!first_removed && !end_removed)
+                    continue;
+                auto rebased = std::make_shared<InstanceSyntax>(*instance);
+                rebased->first_member -= first_removed;
+                rebased->member_count -= end_removed - first_removed;
+                for (std::size_t member = 0; member < rebased->member_count; ++member)
+                    std::get<FuncDecl>(file.declarations[rebased->first_member + member].value)
+                        .instance = rebased;
+                instance = std::move(rebased);
+            }
+        } else {
+            file.declarations = std::move(declarations);
+        }
         const auto count = file.declarations.size();
         for (std::size_t i = 0; i < count; ++i) {
             auto *function = std::get_if<FuncDecl>(&file.declarations[i].value);
@@ -3863,6 +3990,9 @@ void TypeChecker::collect_declarations()
                 break;
             }
         }
+        for (const auto &[position, policy] : policies)
+            symbols_.inline_policies.emplace(
+                &std::get<FuncDecl>(file.declarations[position].value), policy);
     }
     for (std::size_t file_index = 0; file_index < files_.size(); ++file_index) {
         for (const auto &top : files_[file_index].declarations) {
@@ -4020,6 +4150,8 @@ void TypeChecker::validate_imports()
                     }
                 }
                 if (std::holds_alternative<std::monostate>(identity)) {
+                    if (item.path.size() == 1 && diagnose_test_only(key, file, item.span))
+                        continue;
                     report(file, "unknown imported symbol `" + source_name + "`", item.span);
                     continue;
                 }
@@ -9861,7 +9993,7 @@ std::optional<HIRType> TypeChecker::infer_name(const std::string &name, const HI
                 reference, generic_arguments_of(generic_syntax), { }, expected);
         }
     }
-    report(current_file_, "unresolved name `" + name + "`");
+    report_unresolved_name(name, active_span_);
     return std::nullopt;
 }
 
@@ -10834,6 +10966,8 @@ std::optional<HIRType> TypeChecker::infer_selector(const Expr &expression, const
             facts_.resolved_expressions[&expression].function = found->second.declaration;
             return type;
         }
+        if (diagnose_test_method(owner, expression))
+            return std::nullopt;
     }
     return infer_field(expression);
 }
@@ -11800,6 +11934,8 @@ std::optional<HIRType> TypeChecker::infer_call(const Expr &expression, const HIR
                 const auto selection = type_owned_method(resolve_alias(owner_type), callee.value);
                 return check_method_call(expression, callee, *selection, arguments);
             }
+            if (diagnose_test_method(owner_type, callee))
+                return std::nullopt;
         }
         if (const auto *function = resolved.module_member.get<FunctionRef>()) {
             if (function->declaration->is_private
@@ -11842,7 +11978,8 @@ std::optional<HIRType> TypeChecker::infer_call(const Expr &expression, const HIR
             if (candidates.size() == 1)
                 return check_method_call(
                     expression, callee, candidates.front(), arguments, &*receiver);
-            report(current_file_, "no method named `" + callee.value + "`", callee.span);
+            if (!diagnose_test_method(*receiver, callee))
+                report(current_file_, "no method named `" + callee.value + "`", callee.span);
             return std::nullopt;
         }
         if (diagnostics_.changed_since(receiver_checkpoint))
@@ -11856,7 +11993,7 @@ std::optional<HIRType> TypeChecker::infer_call(const Expr &expression, const HIR
         return "this expression";
     };
     if (callee.kind == Expr::Kind::Name)
-        report(current_file_, "unresolved name `" + callee.value + "`");
+        report_unresolved_name(callee.value, callee.span);
     else
         report(current_file_,
             "unknown function, method, or variant constructor `" + display(callee, display) + "`");

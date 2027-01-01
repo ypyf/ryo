@@ -15,6 +15,8 @@
 #include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/ThreadPool.h>
 #include <llvm/TargetParser/Host.h>
+#include <llvm/Transforms/IPO/AlwaysInliner.h>
+#include <llvm/Transforms/IPO/Inliner.h>
 #include <llvm/Transforms/IPO/StripDeadPrototypes.h>
 #include <llvm/Transforms/Utils/Mem2Reg.h>
 #include <llvm/Transforms/Utils/ModuleUtils.h>
@@ -74,6 +76,24 @@ constexpr auto diagnostic_buffer_capacity = limits::llvm_diagnostic_buffer_capac
     return OptimizationLevel::O3;
 }
 
+struct ModulePassContext {
+    PassBuilder passes;
+    LoopAnalysisManager loops;
+    FunctionAnalysisManager functions;
+    CGSCCAnalysisManager call_graph;
+    ModuleAnalysisManager modules;
+
+    explicit ModulePassContext(TargetMachine &target)
+        : passes(&target)
+    {
+        passes.registerLoopAnalyses(loops);
+        passes.registerFunctionAnalyses(functions);
+        passes.registerCGSCCAnalyses(call_graph);
+        passes.registerModuleAnalyses(modules);
+        passes.crossRegisterProxies(loops, functions, call_graph, modules);
+    }
+};
+
 [[nodiscard]] std::optional<std::string> optimize_module(
     Module &module, TargetMachine &target_machine, OptLevel opt_level)
 {
@@ -84,17 +104,9 @@ constexpr auto diagnostic_buffer_capacity = limits::llvm_diagnostic_buffer_capac
         return "LLVM module verification failed: " + verification;
     }
 
-    PassBuilder passes(&target_machine);
-    LoopAnalysisManager loops;
-    FunctionAnalysisManager functions;
-    CGSCCAnalysisManager call_graph;
-    ModuleAnalysisManager modules;
-    passes.registerLoopAnalyses(loops);
-    passes.registerFunctionAnalyses(functions);
-    passes.registerCGSCCAnalyses(call_graph);
-    passes.registerModuleAnalyses(modules);
-    passes.crossRegisterProxies(loops, functions, call_graph, modules);
-
+    ModulePassContext context(target_machine);
+    auto &passes = context.passes;
+    auto &modules = context.modules;
     const auto level = optimization_level(opt_level);
     // Optimized pipelines already run SROA and mem2reg. Running the promotion
     // pass before them duplicates that work across the whole module. O0 still
@@ -323,6 +335,22 @@ LlvmBackendResult LlvmBackend::lower()
         module_, [](const Function &function) { return !function.isDeclaration(); }));
     const auto unit_count = std::min(codegen_units_, definition_count);
     if (!retain_module_text_ && unit_count > 1) {
+        // SplitModule can separate callers from their callees. Honor explicit
+        // always-inline requests while all definitions are still visible.
+        const bool has_always_inline = std::ranges::any_of(module_, [](const Function &function) {
+            return function.hasFnAttribute(Attribute::AlwaysInline);
+        });
+        if (has_always_inline || opt_level_ != OptLevel::O0) {
+            ModulePassContext context(*target_machine_);
+            if (has_always_inline)
+                AlwaysInlinerPass().run(module_, context.modules);
+            if (opt_level_ != OptLevel::O0) {
+                auto inliner = context.passes.buildInlinerPipeline(
+                    optimization_level(opt_level_), ThinOrFullLTOPhase::None);
+                inliner.run(module_, context.modules);
+            }
+        }
+
         // Only serialized bitcode crosses the context boundary. Keep results
         // in partition order even when workers finish in a different order.
         std::vector<std::string> optimized;
@@ -1911,6 +1939,19 @@ Function *LlvmBackend::declare_function(const MirFunction &function)
             module_);
     llvm_function->setAttributes(
         AttributeList::get(context_, { llvm_function->getAttributes(), abi.attributes }));
+    switch (function.inline_policy) {
+    case InlinePolicy::Default:
+        break;
+    case InlinePolicy::Hint:
+        llvm_function->addFnAttr(Attribute::InlineHint);
+        break;
+    case InlinePolicy::Always:
+        llvm_function->addFnAttr(Attribute::AlwaysInline);
+        break;
+    case InlinePolicy::Never:
+        llvm_function->addFnAttr(Attribute::NoInline);
+        break;
+    }
     if (program_.types.records[function.return_type].kind == HIRType::Kind::Never
         && !function.has_continuation && function.role != FunctionRole::Handler)
         llvm_function->addFnAttr(Attribute::NoReturn);
@@ -1922,6 +1963,7 @@ Function *LlvmBackend::declare_function(const MirFunction &function)
 void LlvmBackend::declare_c_export(const MirFunction &function)
 {
     auto native = function;
+    native.inline_policy = InlinePolicy::Default;
     native.external_symbol = function.export_symbol;
     native.external_c_abi = true;
     native.return_type = function.logical_return_type.value_or(function.return_type);

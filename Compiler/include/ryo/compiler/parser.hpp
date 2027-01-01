@@ -81,6 +81,12 @@ struct TestDecl {
     SourceSpan span;
 };
 
+struct AttributeSyntax {
+    std::string name;
+    std::optional<std::string> argument;
+    SourceSpan span;
+};
+
 enum class FunctionRole : std::uint8_t {
     Ordinary,
     Handler,
@@ -276,6 +282,7 @@ struct FieldDecl {
 };
 
 struct InterfaceMethod {
+    std::vector<AttributeSyntax> attributes;
     bool is_private = false;
     bool is_suspending = false;
     std::string name;
@@ -356,6 +363,7 @@ struct FuncDecl {
     }
 
     bool is_control = false;
+    std::vector<AttributeSyntax> attributes;
     FunctionRole role = FunctionRole::Ordinary;
     std::optional<TestOrigin> test_origin;
     std::optional<std::vector<TypeExpr>> uses;

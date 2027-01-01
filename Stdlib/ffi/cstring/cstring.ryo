@@ -17,18 +17,22 @@ pub type CString struct {
         return Self{buffer: buffer};
     }
 
+    @inline(always)
     pub func as_ptr(self: Self) *const ffi.c_char {
         return ptr_cast[*const ffi.c_char](self.buffer.ptr);
     }
 
+    @inline(always)
     pub func as_bytes(self: Self) []const u8 {
         return []const u8(self.buffer.ptr, self.buffer.len - 1);
     }
 
+    @inline
     pub func len(self: Self) usize {
         return self.buffer.len - 1;
     }
 
+    @inline
     pub func is_empty(self: Self) bool {
         return self.len() == 0;
     }

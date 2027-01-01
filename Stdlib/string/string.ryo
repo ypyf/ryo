@@ -18,6 +18,7 @@ pub type StringError enum {
 pub type String struct {
     storage: vec.Vec[u8],
 
+    @inline(always)
     pub func new() Self {
         return Self{storage: vec.Vec[u8].new()};
     }
@@ -55,14 +56,17 @@ pub type String struct {
         return Self{storage: v};
     }
 
+    @inline(always)
     pub func as_bytes(self: Self) []const u8 {
         return self.storage.as_slice();
     }
 
+    @inline
     pub func len(self: Self) usize {
         return self.storage.len();
     }
 
+    @inline
     pub func is_empty(self: Self) bool {
         return self.storage.is_empty();
     }
@@ -73,6 +77,7 @@ pub type String struct {
                 Failure.raise(StringError.AllocationError);
     }
 
+    @inline
     pub func byte_at(self: Self, index: usize) Option[u8] {
         if index >= self.storage.len() {
             return None;
@@ -228,6 +233,7 @@ pub type String struct {
         };
     }
 
+    @inline
     pub func clear(self: *Self) {
         vec.Vec[u8].clear(&self.storage);
     }

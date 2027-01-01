@@ -162,6 +162,27 @@ documentation. They introduce no bindings and have no effect on type identity
 or ABI compatibility. Calls remain positional. Function declarations still
 require distinct parameter names.
 
+### Function attributes
+
+Function and method definitions may carry `@inline`, `@inline(always)`,
+`@inline(never)`, and `@test` attributes. Attribute names and arguments are
+validated during semantic checking. `@inline` supplies an optimization hint,
+`@inline(always)` requests aggressive inlining, and `@inline(never)` prevents
+inlining. These attributes do not change the source-level function type or
+calling convention. In multi-unit builds, the backend runs the inliner while
+the complete module is visible so `@inline` functions can be considered across
+the later code generation unit split. The attribute remains a hint, and the
+backend may retain a call when inlining is impossible or rejected by LLVM.
+
+`@test` declarations are available only in test mode. They participate in
+normal name resolution and type checking when compiling with `ryo test` and
+are removed from the ordinary build view before name resolution. A reference
+from ordinary code reports a test-only declaration diagnostic. Test-only
+declarations may call ordinary declarations. Attributes on interface methods
+and effect operations are rejected because those declarations have no function
+body. `@test` cannot be applied to an external declaration, an export,
+or a control implementation.
+
 ## Type queries
 
 `typeof(expression)` denotes the static type of an expression, while

@@ -454,7 +454,7 @@ LexResult Lexer::lex(std::string_view source)
             continue;
         }
         constexpr std::string_view operators = "*!<>=+-/%&|^~";
-        constexpr std::string_view delimiters = "(){}[],;:.";
+        constexpr std::string_view delimiters = "(){}[],;:.@";
         if (operators.find(character) != std::string_view::npos) {
             advance(character);
             emit(TokenKind::Operator, start, token_line, token_column);

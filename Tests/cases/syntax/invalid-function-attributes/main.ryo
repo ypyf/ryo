@@ -1,0 +1,15 @@
+@inline(always) @inline(never) func conflicting() {}
+@test @test func twice() {}
+@inline(auto) func unsupported() {}
+@test(always) func unexpected() {}
+@other func unrecognized() {}
+test {}
+
+// RUN: test
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 5
+// STDERR-CONTAINS: "duplicate `@inline`"
+// STDERR-CONTAINS: "duplicate `@test`"
+// STDERR-CONTAINS: "expected `always` or `never`"
+// STDERR-CONTAINS: "`@test` takes no arguments"
+// STDERR-CONTAINS: "unknown function attribute `@other`"

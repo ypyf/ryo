@@ -1,0 +1,45 @@
+import "std/testing";
+
+@inline(always)
+func identity[T](value: T) T { return value; }
+
+type Size interface { size(self) i32; }
+type TestHelpers interface { test_only(self) i32; }
+
+type Counter struct {
+    value: i32,
+    @inline(never) pub func next(self: Counter) i32 { return self.value + 1; }
+
+    @test
+    @inline
+    func twice(self: Counter) i32 { return 2 * self.value; }
+}
+
+instance Size for Counter {
+    func size(self: Self) i32 { return self.value; }
+}
+
+instance TestHelpers for Counter {
+    @test
+    func test_only(self: Self) i32 { return self.value + 10; }
+}
+
+@inline(never) @test
+func check[T](value: T) T { return identity(value); }
+
+@test func never_run() { panic(); }
+
+if false {
+    @unsupported @inline(unknown_policy) func inactive() {}
+}
+
+test "attributes compose without changing calls or registering helpers as tests" {
+    let counter = Counter{value: 6};
+    testing.expect_eq(7, check(counter.next()));
+    testing.expect_eq(12, counter.twice());
+    testing.expect_eq(16, counter.test_only());
+}
+
+// RUN: test --opt-level=0
+// RUN: test --opt-level=3
+// RUN: test --release

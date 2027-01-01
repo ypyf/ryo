@@ -21,9 +21,21 @@ if sys.target.os == "windows" {
 pub type FileHandle struct {
     value: FileDescriptor,
 
-    pub func from_raw(value: FileDescriptor) Self { return Self{value: value}; }
-    func closed() Self { return Self{value: platform.invalid_handle()}; }
-    func raw(self: Self) FileDescriptor { return self.value; }
+    @inline(always)
+    pub func from_raw(value: FileDescriptor) Self {
+        return Self{value: value};
+    }
+
+    func closed() Self {
+        return Self{value: platform.invalid_handle()};
+    }
+
+    @inline(always)
+    func raw(self: Self) FileDescriptor {
+        return self.value;
+    }
+
+    @inline
     func is_open(self: Self) bool {
         return self.value != platform.invalid_handle();
     }
@@ -110,10 +122,12 @@ pub type FixedBuffer struct {
     data: []u8,
     used: usize,
 
+    @inline(always)
     pub func new(data: []u8) Self {
         return Self{data: data, used: 0};
     }
 
+    @inline(always)
     pub func written(self: Self) []const u8 {
         return self.data[..self.used];
     }

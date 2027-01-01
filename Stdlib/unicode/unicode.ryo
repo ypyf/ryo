@@ -5,10 +5,12 @@ pub type Utf8Decode struct {
     pub valid: bool,
 }
 
+@inline(always)
 func invalid_decode() Utf8Decode {
     return Utf8Decode{value: 0, width: 0, valid: false};
 }
 
+@inline(always)
 func is_continuation_runtime(byte: u8) bool {
     return byte >= 0x80 && byte <= 0xbf;
 }

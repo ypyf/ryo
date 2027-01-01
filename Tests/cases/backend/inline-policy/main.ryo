@@ -1,0 +1,21 @@
+@inline(always)
+func increment[T](value: T) T { return value + 1; }
+
+@inline func hint(value: i32) i32 { return value + 2; }
+@inline(always) func retained(value: i32) i32 { return value + 4; }
+
+type Sample struct {
+    @inline(never) func read(value: i32) i32 { return value + 3; }
+}
+
+func main() {
+    let callback: func(i32) i32 = retained;
+    if callback(5) != 9 { panic(); }
+    if Sample.read(hint(increment[i32](5))) != 11 { panic(); }
+}
+
+// RUN: run
+// RUN: compile --emit=llvm-ir --opt-level=0
+// ARTIFACT-CONTAINS: "alwaysinline"
+// ARTIFACT-CONTAINS: "inlinehint"
+// ARTIFACT-CONTAINS: "noinline"

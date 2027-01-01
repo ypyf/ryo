@@ -1,0 +1,26 @@
+@test func invalid[T: Unavailable](x: T) { missing(x); }
+
+type Size interface { size(self) i32; }
+type Item struct {
+    @test func helper(self: Item) { missing(); }
+}
+
+if true {
+    @test func invalid_return() Unavailable { panic(); }
+    instance Size for Item {
+        @inline func size(self: Self) i32 { return 10; }
+    }
+}
+
+func size[T: Size](item: T) i32 { return item.size(); }
+
+func main() {
+    if size(Item{}) != 10 { panic(); }
+}
+
+// RUN: compile
+// RUN: build
+// RUN: run
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "Unavailable"

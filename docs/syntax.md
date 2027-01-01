@@ -16,10 +16,11 @@ qualified_import ::= "import" string_lit [ "as" identifier ]
 named_import ::= "import" "{" import_item { "," import_item } [ "," ] "}" "from" string_lit
 import_item ::= import_name [ "as" identifier ]
 import_name ::= identifier { "." identifier }
-top_decl   ::= [ "pub" ] ( type_decl | function_decl | extern_func_decl | c_export_decl )
+top_decl   ::= { attribute } [ "pub" ] ( type_decl | function_decl | extern_func_decl | c_export_decl )
              | [ "pub" ] ( const_decl | generic_const_decl | var_decl | let_decl ) ";"
              | instance_decl | test_decl | if_decl
 test_decl  ::= "test" [ identifier | string_lit ] block
+attribute  ::= "@" identifier [ "(" identifier ")" ]
 if_decl           ::= "if" expression declaration_block
                     { "else" "if" expression declaration_block }
                     [ "else" declaration_block ]
@@ -138,7 +139,7 @@ return var let true false nil mut const control resume uses Self extern defer no
 marks an incomplete nominal type declaration and is not a type expression. The string
 following `extern` or `export` must decode to `"C"`.
 
-`&`, `*`, `:=`, `=`, `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `|>`, `+`, `-`, `!`, `~`, `/`, `%`, `<<`, `>>`, `|`, `^`, `:`, `.`, `..`, `...`, `,`, `;`, `(`, `)`, `{`, `}`, `[`, and `]` are operators or delimiters.
+`&`, `*`, `:=`, `=`, `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `|>`, `+`, `-`, `!`, `~`, `/`, `%`, `<<`, `>>`, `|`, `^`, `:`, `.`, `..`, `...`, `,`, `;`, `(`, `)`, `{`, `}`, `[`, `]`, and `@` are operators or delimiters.
 
 The lexer recognizes `;` as an explicit semicolon token. Line breaks are
 whitespace and never create tokens or terminate productions. The lexer never
@@ -426,10 +427,10 @@ extern_func_decl ::= "extern" "func" identifier "(" [ parameter_list ] ")"
 c_parameter_list ::= parameter_list_fixed | parameter { "," parameter } "," "..."
 c_export_decl    ::= "export" '"C"' "func" identifier "(" [ parameter_list_fixed ] ")"
                      [ return_type ] [ "as" string ] block
-method_decl     ::= [ "pub" ] function_decl
+method_decl     ::= { attribute } [ "pub" ] function_decl
 instance_decl   ::= "instance" [ type_params ] named_type "for" type_expr
                     "{" { instance_member } "}"
-instance_member ::= function_decl | control_decl
+instance_member ::= { attribute } function_decl | { attribute } control_decl
 control_decl    ::= "control" identifier [ type_params ]
                     "(" [ parameter_list ] ")" [ "uses" effect_set ]
                      block

@@ -276,6 +276,10 @@ private:
     [[nodiscard]] SymbolKey qualified_symbol(
         std::string_view qualifier, std::string_view name, std::size_t file_index) const;
     [[nodiscard]] SymbolTarget lookup_symbol(const SymbolKey &key) const;
+    bool diagnose_test_only(
+        const SymbolKey &key, std::size_t file, SourceSpan span, std::string_view owner = { });
+    bool diagnose_test_method(const HIRType &receiver, const Expr &selector);
+    void report_unresolved_name(const std::string &name, SourceSpan span);
     [[nodiscard]] ModuleMemberResolution resolve_module_member(
         const SymbolKey &key, std::size_t file) const;
     bool check_module_member(const ModuleMemberResolution &member, std::string_view qualifier,
@@ -363,6 +367,11 @@ private:
     [[nodiscard]] const TypeRef *lookup_type(const TypeExpr &syntax, std::size_t file) const;
     [[nodiscard]] const TypeRef *lookup_type(const Expr &syntax, std::size_t file) const;
     [[nodiscard]] const TypeRef *type_ref(const HIRType &type) const;
+    struct FunctionAttributes {
+        InlinePolicy inline_policy = InlinePolicy::Default;
+        bool test_only = false;
+    };
+    FunctionAttributes check_function_attributes(const FuncDecl &function, std::size_t file);
     void collect_declarations();
     void validate_imports();
     void validate_declarations();
@@ -704,6 +713,12 @@ private:
     std::unordered_set<SymbolKey, SymbolKeyHash> user_function_names_;
     std::unordered_set<SymbolKey, SymbolKeyHash> user_effect_names_;
     std::map<MemberKey, FunctionRef> methods_;
+    struct ExcludedFunction {
+        SymbolKey key;
+        std::string owner;
+        bool is_private;
+    };
+    std::vector<ExcludedFunction> excluded_functions_;
     std::vector<EffectImplementation> effect_implementations_;
     std::unordered_map<const InstanceSyntax *, std::size_t> effect_owners_;
     const TypeDecl *default_integer_type_ = nullptr;

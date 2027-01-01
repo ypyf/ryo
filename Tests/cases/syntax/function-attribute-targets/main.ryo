@@ -1,0 +1,15 @@
+@inline extern "C" func imported();
+@test export "C" func exported() {}
+type Read interface { @inline read(self); }
+type Input effect { @test read(); }
+type Reader struct {}
+instance Read for Reader { @test func read(self: Self) {} }
+instance Input for Reader { @inline control read(self: Self) {} }
+test {}
+
+// RUN: test
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 5
+// STDERR-CONTAINS: "function attributes require a definition"
+// STDERR-CONTAINS: "`@inline` requires a Ryo function or method definition"
+// STDERR-CONTAINS: "`@test` requires a Ryo function or method definition"

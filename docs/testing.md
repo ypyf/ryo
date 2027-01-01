@@ -40,6 +40,13 @@ Test blocks are compiled and executed only by `ryo test`. The `build`,
 monomorphize, emit, or execute them. Errors inside a test block therefore
 diagnose only in test mode.
 
+Functions and type-owned methods may be marked with `@test` when they are
+support code for tests. Test-only declarations are included by `ryo test` and
+removed before name resolution for the other commands. Ordinary declarations
+cannot reference them outside test mode. A test-only declaration is not itself
+a test entry and runs only when called by a test block or another test-only
+declaration. It may also carry an `@inline` attribute.
+
 ## `testing.expect` and `testing.expect_eq`
 
 The `std/testing` module exports two assertion functions using

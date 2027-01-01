@@ -1,4 +1,4 @@
-test "driver reports lexical errors before the frontend boundary" { @ }
+test "driver reports lexical errors before the frontend boundary" { $ }
 
 // RUN: test
 // EXIT: 1

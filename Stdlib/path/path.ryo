@@ -5,15 +5,16 @@ import { Failure } from "std/effects";
 pub type Path struct {
     value: string.String,
 
-    pub func from_slice(bytes: []const u8) Self
-        uses {mem.Alloc, Failure[string.StringError]} {
+    pub func from_slice(bytes: []const u8) Self uses {mem.Alloc, Failure[string.StringError]} {
         return Self{value: string.String.from_slice(bytes)};
     }
 
+    @inline(always)
     pub func as_bytes(self: Self) []const u8 {
         return self.value.as_bytes();
     }
 
+    @inline
     pub func is_empty(self: Self) bool {
         return self.value.is_empty();
     }
@@ -22,17 +23,16 @@ pub type Path struct {
         self.value.drop();
     }
 
+    @inline
     pub func is_absolute(self: Self) bool {
         return is_absolute_bytes(self.as_bytes());
     }
 
-    pub func join(self: Self, right: Self) Self
-        uses {mem.Alloc, Failure[string.StringError]} {
+    pub func join(self: Self, right: Self) Self uses {mem.Alloc, Failure[string.StringError]} {
         return Self{value: join_bytes(self.as_bytes(), right.as_bytes())};
     }
 
-    pub func basename(self: Self) Self
-        uses {mem.Alloc, Failure[string.StringError]} {
+    pub func basename(self: Self) Self uses {mem.Alloc, Failure[string.StringError]} {
         let bytes = self.as_bytes();
         if bytes.len == 0 { return Self{value: string.String.from_slice("")}; }
         var end = bytes.len;
@@ -43,8 +43,7 @@ pub type Path struct {
         return Self{value: string.String.from_slice(bytes[start..end])};
     }
 
-    pub func dirname(self: Self) Self
-        uses {mem.Alloc, Failure[string.StringError]} {
+    pub func dirname(self: Self) Self uses {mem.Alloc, Failure[string.StringError]} {
         let bytes = self.as_bytes();
         if bytes.len == 0 { return Self{value: string.String.from_slice(".")}; }
         var end = bytes.len;
@@ -56,8 +55,7 @@ pub type Path struct {
         return Self{value: string.String.from_slice(bytes[..index])};
     }
 
-    pub func extension(self: Self) Self
-        uses {mem.Alloc, Failure[string.StringError]} {
+    pub func extension(self: Self) Self uses {mem.Alloc, Failure[string.StringError]} {
         name := self.basename();
         defer name.drop();
         let bytes = name.as_bytes();
@@ -73,8 +71,7 @@ pub type Path struct {
     }
 }
 
-func join_bytes(left: []const u8, right: []const u8) string.String
-    uses {mem.Alloc, Failure[string.StringError]} {
+func join_bytes(left: []const u8, right: []const u8) string.String uses {mem.Alloc, Failure[string.StringError]} {
     if right.len == 0 { return string.String.from_slice(left); }
     if left.len == 0 || is_absolute_bytes(right) { return string.String.from_slice(right); }
     if is_separator(left[left.len - 1]) {
@@ -83,10 +80,12 @@ func join_bytes(left: []const u8, right: []const u8) string.String
     return string.String.from_slices(left, "/", right);
 }
 
+@inline(always)
 func is_separator(byte: u8) bool {
     return byte == u8('/') || byte == u8('\\');
 }
 
+@inline
 func is_absolute_bytes(path: []const u8) bool {
     if path.len == 0 { return false; }
     if is_separator(path[0]) { return true; }

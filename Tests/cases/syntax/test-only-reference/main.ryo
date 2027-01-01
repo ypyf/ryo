@@ -1,0 +1,14 @@
+@test func helper() {}
+type Value struct {
+    @test func inspect(self: Value) {}
+}
+
+func main() {
+    helper();
+    Value{}.inspect();
+}
+
+// RUN: compile
+// EXIT: 1
+// STDERR-CONTAINS: "test-only function `helper`"
+// STDERR-CONTAINS: "test-only method `inspect`"

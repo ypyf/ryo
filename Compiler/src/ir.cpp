@@ -52,6 +52,7 @@ public:
         mir_.declaration = function_.declaration;
         mir_.name = function_.name;
         mir_.role = function_.role;
+        mir_.inline_policy = function_.inline_policy;
         mir_.closure = function_.closure;
         mir_.test_origin = function_.test_origin;
         mir_.external_symbol = function_.external_symbol;
@@ -2189,6 +2190,9 @@ private:
         }
         typed.is_private = function.is_private;
         typed.role = function.role;
+        if (const auto policy = symbols_.inline_policies.find(&function);
+            policy != symbols_.inline_policies.end())
+            typed.inline_policy = policy->second;
         typed.test_origin = function.test_origin;
         typed.external_symbol = function.external_symbol;
         typed.export_symbol = function.export_symbol;
