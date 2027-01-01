@@ -305,13 +305,13 @@ instance Eq[Self] for Timestamp {
     }
 }
 
-pub type WallClock effect {
+pub type Clock effect {
     pub now() Timestamp;
 }
 
 pub type SystemClock struct {}
 
-instance WallClock for SystemClock {
+instance Clock for SystemClock {
     func now(self: Self) Timestamp {
         return Timestamp.from_unix_nanos(wall_nanos());
     }

@@ -824,7 +824,7 @@ pub type Timestamp struct {
     pub func is_before(self: Self, other: Self) bool;
 }
 
-pub type WallClock effect {
+pub type Clock effect {
     pub now() Timestamp;
 }
 
@@ -863,14 +863,14 @@ clock domain.
 `Timestamp.duration_since` has the same saturating-to-zero behavior, while
 `Timestamp.checked_duration_since` preserves the reverse-order indication.
 
-`SystemClock` implements `WallClock`, `MonotonicClock`, and `Sleep`. Its
+`SystemClock` implements `Clock`, `MonotonicClock`, and `Sleep`. Its
 monotonic readings share one clock domain within a process, do not decrease,
 and may be equal. The system wall clock can move forward or backward when
 adjusted, so elapsed time must use `MonotonicClock`.
 
 `SystemClock` must be installed explicitly. It requires no `Alloc` handler. If
 reading the clock fails or its timestamp cannot be represented in `i64`, the
-process terminates as with `panic()`. Custom `WallClock` handlers follow the
+process terminates as with `panic()`. Custom `Clock` handlers follow the
 ordinary effect and handler rules.
 
 `Sleep.sleep(duration)` blocks the current execution thread until at least the
@@ -887,7 +887,7 @@ import "std/time";
 import "std/random";
 
 func main() {
-    let timestamp = time.WallClock.now() |> time.SystemClock{};
+    let timestamp = time.Clock.now() |> time.SystemClock{};
     let seed = u64(timestamp.as_unix_nanos());
     rng := random.SplitMix64.new(seed);
     fmt.print(random.Random.next_u64() |> rng);
