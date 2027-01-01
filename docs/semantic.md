@@ -799,6 +799,12 @@ result type `result.Result[[]T, AllocationError]` determines both arguments.
 Function parameter types, explicit function generic arguments, and an expected
 call result type contribute through the same expression inference rules.
 
+The same rules apply to enum constructors in constant expressions. For example,
+`const x = Option.Some(1);` infers `Option[i32]`, and the annotation in
+`const y: Option[Option[u8]] = Option.Some(Option.None);` supplies the inner
+variant's type. Explicit arguments must agree with the expected type. Each
+payload must itself be a constant expression.
+
 When `Self` denotes an enum, selecting a variant through `Self` fixes every
 type and constant argument to the corresponding argument of the current
 owner. In a method of `Option[T]`, `let x = Self.None;` therefore determines

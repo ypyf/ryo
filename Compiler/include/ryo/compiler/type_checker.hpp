@@ -487,7 +487,9 @@ private:
     std::optional<ConstantExpression> evaluate_generic_constant(
         const VarRef &binding, std::vector<GenericArgument> arguments, SourceSpan span);
     ConstantExpression specialize_constant_application(const ConstantExpression &application);
-    std::optional<ConstantExpression> execute_constant_expression(const Expr &expression);
+    const HIRType *constant_return_type_ = nullptr;
+    std::optional<ConstantExpression> execute_constant_expression(
+        const Expr &expression, const HIRType *expected = nullptr);
     struct ConstantBlockResult {
         enum class Flow { Next, Return, Break, Continue } flow = Flow::Next;
         std::optional<ConstantExpression> value;
@@ -500,9 +502,11 @@ private:
         const std::unordered_map<std::string, SymbolId> &parameters);
 
     enum class ConstantContext { Required, Ordinary, Condition };
+    std::optional<HIRType> infer_constant_type(
+        const Expr &expression, const HIRType *expected = nullptr);
     std::optional<ConstantExpression> resolve_constant_syntax(const Expr &expression,
         std::size_t file, const std::unordered_map<std::string, SymbolId> &parameters,
-        ConstantContext context = ConstantContext::Required);
+        ConstantContext context = ConstantContext::Required, const HIRType *expected = nullptr);
     std::optional<std::uint64_t> alignment_value(const ExprPtr &expression, std::size_t file,
         const std::unordered_map<std::string, SymbolId> &parameters, SourceSpan span);
     std::optional<ConstantExpression> resolve_constant_projection_syntax(const Expr &expression,
@@ -512,7 +516,7 @@ private:
         ConstantContext context);
     std::optional<ConstantExpression> resolve_constant_value_syntax(const Expr &expression,
         std::size_t file, const std::unordered_map<std::string, SymbolId> &parameters,
-        ConstantContext context);
+        ConstantContext context, const HIRType *expected);
     std::optional<ConstantExpression> resolve_constant_slice_syntax(const Expr &expression,
         std::size_t file, const std::unordered_map<std::string, SymbolId> &parameters);
     std::optional<ConstantExpression> resolve_type_predicate(const Expr &expression,

@@ -273,15 +273,22 @@ std::optional<ConstantExpression> TypeChecker::check_const_binding(const Expr &i
         return std::nullopt;
     }
     const auto previous_diagnostics = diagnostics_.size();
-    auto value = resolve_constant_syntax(initializer, file, parameters);
+    std::optional<HIRType> annotation_type;
+    if (annotation) {
+        annotation_type = resolve_type_syntax(*annotation, file, parameters);
+        check_constant_type(*annotation_type, file);
+        if (diagnostics_.size() != previous_diagnostics)
+            return std::nullopt;
+    }
+    auto value = resolve_constant_syntax(initializer, file, parameters, ConstantContext::Required,
+        annotation_type ? &*annotation_type : nullptr);
     if (!value) {
         if (diagnostics_.size() == previous_diagnostics)
             report(file, "const initializer must be a constant expression", initializer.span);
         return std::nullopt;
     }
-    if (annotation) {
-        const auto type = resolve_type_syntax(*annotation, file, parameters);
-        check_constant_type(type, file);
+    if (annotation_type) {
+        const auto &type = *annotation_type;
         if (initializer.kind == Expr::Kind::TupleLiteral
             && resolve_alias(type).kind == HIRType::Kind::Tuple) {
             const auto validate = [&](const Expr &syntax, const ConstantExpression &constant,

@@ -1,0 +1,19 @@
+import { Option, Option.Some, Option.None } from "std/option";
+import { Result.Ok } from "std/result";
+
+test {
+    const missing = None;
+    const partial = Ok(1);
+    const conflict: Option[u8] = Option[i32].Some(1);
+    const invalid: Option[bool] = Some(1);
+    const overflow: Option[u8] = Some(256);
+}
+
+// RUN: test
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 5
+// STDERR-CONTAINS: "undetermined parameters `T`"
+// STDERR-CONTAINS: "undetermined parameters `E`"
+// STDERR-CONTAINS: "cannot implicitly convert `Option[i32]` to `Option[u8]`"
+// STDERR-CONTAINS: "variant payload type mismatch"
+// STDERR-CONTAINS: "out of range"

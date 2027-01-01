@@ -815,9 +815,29 @@ HIRType TypeChecker::builtin_type(const TypeDecl *declaration, std::string name)
     return result;
 }
 
+// A constant can be forced while solving an unrelated enclosing expression.
+std::optional<HIRType> TypeChecker::infer_constant_type(
+    const Expr &expression, const HIRType *expected)
+{
+    const auto saved_depth = std::exchange(expression_depth_, 0);
+    auto saved_types = std::move(solved_expression_types_);
+    auto saved_arguments = std::move(solved_call_arguments_);
+    auto saved_method_arguments = std::move(solved_method_arguments_);
+    auto saved_method_owner_arguments = std::move(solved_method_owner_arguments_);
+    ++constant_context_depth_;
+    auto type = infer_expression(expression, expected);
+    --constant_context_depth_;
+    expression_depth_ = saved_depth;
+    solved_expression_types_ = std::move(saved_types);
+    solved_call_arguments_ = std::move(saved_arguments);
+    solved_method_arguments_ = std::move(saved_method_arguments);
+    solved_method_owner_arguments_ = std::move(saved_method_owner_arguments);
+    return type;
+}
+
 std::optional<ConstantExpression> TypeChecker::resolve_constant_syntax(const Expr &expression,
     std::size_t file, const std::unordered_map<std::string, SymbolId> &parameters,
-    ConstantContext context)
+    ConstantContext context, const HIRType *expected)
 {
     if (constant_depth_ && !charge_constant_work(1, expression.span))
         return std::nullopt;
@@ -855,7 +875,7 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_syntax(const Exp
         return resolve_constant_operator_syntax(expression, file, parameters, context);
     if (expression.kind == Expr::Kind::Slice)
         return resolve_constant_slice_syntax(expression, file, parameters);
-    return resolve_constant_value_syntax(expression, file, parameters, context);
+    return resolve_constant_value_syntax(expression, file, parameters, context, expected);
 }
 
 static std::shared_ptr<const ConstantExpression> alignment_expression(
@@ -903,7 +923,7 @@ std::optional<std::uint64_t> TypeChecker::alignment_value(const ExprPtr &express
 
 std::optional<ConstantExpression> TypeChecker::resolve_constant_value_syntax(const Expr &expression,
     std::size_t file, const std::unordered_map<std::string, SymbolId> &parameters,
-    ConstantContext context)
+    ConstantContext context, const HIRType *expected)
 {
     if (executing_constant_ && expression.kind == Expr::Kind::Name) {
         for (std::size_t i = scopes_.size(); i > 0; --i) {
@@ -948,10 +968,15 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_value_syntax(con
         if (const auto found = facts_.expression_types.find(&expression);
             found != facts_.expression_types.end())
             tuple = resolve_alias(type_table_.records[found->second]);
+        const auto target = expected ? resolve_alias(*expected) : HIRType { };
         std::vector<ConstantExpression> values;
         for (std::size_t i = 0; i < expression.children.size(); ++i) {
-            auto value
-                = resolve_constant_syntax(*expression.children[i], file, parameters, context);
+            const auto *component
+                = target.kind == HIRType::Kind::Tuple && i < target.arguments.size()
+                ? &type_table_.records[target.arguments[i].type_id()]
+                : nullptr;
+            auto value = resolve_constant_syntax(
+                *expression.children[i], file, parameters, context, component);
             if (!value)
                 return std::nullopt;
             if (tuple.arguments.size() < expression.children.size())
@@ -1001,9 +1026,6 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_value_syntax(con
                 report(file, "duplicate structure field `" + name + "`", expression.span);
                 return std::nullopt;
             }
-            auto value = resolve_constant_syntax(*expression.children[index], file, parameters);
-            if (!value)
-                return std::nullopt;
             const auto field = std::find_if(record.fields.begin(), record.fields.end(),
                 [&](const auto &candidate) { return candidate.name == name; });
             if (field == record.fields.end()) {
@@ -1017,6 +1039,10 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_value_syntax(con
                 return std::nullopt;
             }
             const auto field_type = field->type;
+            auto value = resolve_constant_syntax(*expression.children[index], file, parameters,
+                context, &type_table_.records[field_type]);
+            if (!value)
+                return std::nullopt;
             if (!constant_matches_type(*value, type_table_.records[field_type])) {
                 report_type_mismatch(file, std::format("structure field `{}`", name),
                     type_table_.records[field_type], constant_type(*value),
@@ -1052,7 +1078,8 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_value_syntax(con
         std::vector<ConstantExpression> values;
         values.reserve(expression.children.size());
         for (const auto &child : expression.children) {
-            auto value = resolve_constant_syntax(*child, file, parameters);
+            auto value = resolve_constant_syntax(
+                *child, file, parameters, context, element ? &*element : nullptr);
             if (!value)
                 return std::nullopt;
             if (element && !constant_matches_type(*value, *element)) {
@@ -1079,7 +1106,8 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_value_syntax(con
         return ConstantExpression::aggregate_value(type_id, std::move(values));
     }
     const auto enum_variant = [&](const Expr &syntax) -> std::optional<VariantRef> {
-        if (syntax.kind == Expr::Kind::Name && file < imported_symbols_.size()) {
+        if (syntax.kind == Expr::Kind::Name && file < imported_symbols_.size()
+            && !(file == current_file_ && is_local_name(syntax.value))) {
             const auto found = imported_symbols_[file].find(syntax.value);
             if (found != imported_symbols_[file].end())
                 if (const auto *imported = std::get_if<ImportedVariant>(&found->second.target))
@@ -1092,9 +1120,21 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_value_syntax(con
             return std::nullopt;
         return VariantRef { resolved.enum_type, resolved.variant };
     };
-    const auto enum_instance = [&](const Expr &syntax, const VariantRef &variant) {
+    const auto enum_instance
+        = [&](const Expr &syntax, const VariantRef &variant) -> std::optional<TypeId> {
+        const auto checkpoint = diagnostics_.checkpoint();
         if (condition_bindings_)
             bind_condition_type(*variant.enum_declaration);
+        if (context != ConstantContext::Ordinary && !variant.enum_declaration->parameters.empty()) {
+            // An enclosing constructor may already have solved this entire subtree.
+            if (const auto found = facts_.expression_types.find(&expression);
+                found != facts_.expression_types.end())
+                return found->second;
+            const auto inferred = infer_constant_type(expression, expected);
+            if (!inferred || diagnostics_.changed_since(checkpoint))
+                return std::nullopt;
+            return type_table_.intern(*inferred);
+        }
         auto type = builtin_type(variant.enum_declaration, variant.enum_declaration->name);
         if (syntax.kind == Expr::Kind::Selector && syntax.children.size() == 1) {
             if (const auto self = resolve_selector(syntax, file).self_enum)
@@ -1103,6 +1143,8 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_value_syntax(con
                 type = resolve_alias(resolve_type_syntax(*owner, file, parameters));
         }
         check_constant_type(type, file);
+        if (diagnostics_.changed_since(checkpoint))
+            return std::nullopt;
         return type_table_.intern(type);
     };
     if (expression.kind == Expr::Kind::Name || expression.kind == Expr::Kind::Selector) {
@@ -1111,32 +1153,38 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_value_syntax(con
             && (context != ConstantContext::Ordinary
                 || variant->enum_declaration->underlying.has_value())) {
             const auto type = enum_instance(expression, *variant);
-            return ConstantExpression::aggregate_value(type, { }, { }, variant->variant->name);
+            if (!type)
+                return std::nullopt;
+            return ConstantExpression::aggregate_value(*type, { }, { }, variant->variant->name);
         }
     }
     if (context != ConstantContext::Ordinary && expression.kind == Expr::Kind::Call
         && expression.children.size() == 2) {
-        if (const auto variant = enum_variant(*expression.children.front());
+        const auto &callee = expression.children.front()->reference();
+        if (const auto variant = enum_variant(callee);
             variant && variant->variant && variant->variant->payload) {
-            auto payload
-                = resolve_constant_syntax(*expression.children[1], file, parameters, context);
+            // Probe runtime payloads before inference unless the owner supplies their context.
+            std::optional<ConstantExpression> payload;
+            const auto &owner = callee.kind == Expr::Kind::Selector ? *callee.children.front()
+                                                                    : *expression.children.front();
+            if (context == ConstantContext::Condition && !expected
+                && !variant->enum_declaration->parameters.empty()
+                && owner.generic_arguments.empty()) {
+                payload
+                    = resolve_constant_syntax(*expression.children[1], file, parameters, context);
+                if (!payload)
+                    return std::nullopt;
+            }
+            const auto enum_type = enum_instance(callee, *variant);
+            if (!enum_type)
+                return std::nullopt;
+            const auto payload_type = substitute_payload(type_table_.records[*enum_type],
+                member_type(*variant->enum_declaration, *variant->variant->payload));
+            if (!payload)
+                payload = resolve_constant_syntax(
+                    *expression.children[1], file, parameters, context, &payload_type);
             if (!payload)
                 return std::nullopt;
-            TypeId enum_type;
-            if (context == ConstantContext::Condition) {
-                // Let the ordinary constructor constraints infer omitted owner arguments.
-                const auto inferred = infer_expression(expression);
-                if (!inferred)
-                    return std::nullopt;
-                enum_type = type_table_.intern(*inferred);
-            } else
-                enum_type = enum_instance(*expression.children.front(), *variant);
-            const auto payload_type
-                = TypeSubstitution(type_table_, symbols_.parameters.at(variant->enum_declaration),
-                    type_table_.records[enum_type].arguments)
-                      .apply(resolve_type_syntax(*variant->variant->payload,
-                          type_decl_file(*variant->enum_declaration),
-                          symbols_.scopes.at(variant->enum_declaration)));
             if (!constant_matches_type(*payload, payload_type)) {
                 report_type_mismatch(file, "variant payload", payload_type, constant_type(*payload),
                     expression.children[1]->span);
@@ -1150,7 +1198,7 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_value_syntax(con
             if (!payload)
                 return std::nullopt;
             return ConstantExpression::aggregate_value(
-                enum_type, { std::move(*payload) }, { }, variant->variant->name);
+                *enum_type, { std::move(*payload) }, { }, variant->variant->name);
         }
     }
     if (expression.kind == Expr::Kind::Name && !binding_syntax_) {
@@ -1233,19 +1281,7 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_value_syntax(con
             constant_queries_.push_back({ &expression, file, parameters, std::move(value) });
             return query;
         }
-        const auto saved_depth = std::exchange(expression_depth_, 0);
-        auto saved_types = std::move(solved_expression_types_);
-        auto saved_arguments = std::move(solved_call_arguments_);
-        auto saved_method_arguments = std::move(solved_method_arguments_);
-        auto saved_method_owner_arguments = std::move(solved_method_owner_arguments_);
-        ++constant_context_depth_;
-        auto base = infer_expression(operand);
-        --constant_context_depth_;
-        expression_depth_ = saved_depth;
-        solved_expression_types_ = std::move(saved_types);
-        solved_call_arguments_ = std::move(saved_arguments);
-        solved_method_arguments_ = std::move(saved_method_arguments);
-        solved_method_owner_arguments_ = std::move(saved_method_owner_arguments);
+        auto base = infer_constant_type(operand);
         if (!base)
             return std::nullopt;
         auto type = resolve_alias(*base);
@@ -2644,7 +2680,9 @@ void TypeChecker::bind_bound(GenericParameter &parameter, const std::vector<Type
 
 TypeId TypeChecker::member_type_id(const TypeDecl &owner, const TypeExpr &syntax)
 {
-    if (!condition_bindings_)
+    // A typeof query can force an initializer before its enum declaration is bound.
+    if (!condition_bindings_
+        && (!binding_syntax_ || facts_.checked_type_expressions.contains(&syntax)))
         return facts_.checked_type_expressions.at(&syntax);
     return type_table_.intern(
         resolve_type_syntax(syntax, type_decl_file(owner), symbols_.scopes.at(&owner)));
@@ -6937,6 +6975,7 @@ public:
 
     std::vector<DiagnosticRecord> solve(const Expr &expression, const HIRType *expected)
     {
+        const auto checkpoint = checker_.diagnostics_.checkpoint();
         solver_.default_float
             = from_type(checker_.constant_type(ConstantExpression::float_value(BigFloat { })));
         const auto root = collect(expression);
@@ -7470,7 +7509,7 @@ public:
                 : "pointer type cannot be inferred";
             errors.emplace_back(span.file_index, span, std::move(message), related);
         }
-        if (errors.empty()) {
+        if (errors.empty() && !checker_.diagnostics_.changed_since(checkpoint)) {
             for (const auto &[expression, declaration] : enum_constructors_) {
                 const auto type = solution.resolve(nodes_.at(expression));
                 const auto arguments = checker_.type_table_.records[type].arguments;
@@ -8732,7 +8771,8 @@ std::optional<HIRType> TypeChecker::check_expression(
         facts_.expression_types[&expression] = type_table_.intern(type);
         return type;
     }
-    const bool constant_location_projection = constant_location_root(expression) != nullptr;
+    const bool constant_location_projection
+        = constant_context_depth_ == 0 && constant_location_root(expression) != nullptr;
     if (auto constant = expression_constant(expression)) {
         if (!constant_location_projection) {
             auto type = constant_type(*constant);

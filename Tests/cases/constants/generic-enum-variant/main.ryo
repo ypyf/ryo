@@ -1,0 +1,65 @@
+import "std/testing";
+import { Option, Option.Some, Option.None } from "std/option";
+import { Result, Result.Ok } from "std/result";
+
+type Batch[N: usize, T] enum { Items([N]T) }
+type Record struct { value: Option[u8] }
+
+const inferred = Option.Some(42);
+const wrapped = Some(inferred);
+const batch = Batch.Items([2]u8{3, 4});
+
+test "enum constants infer type and length arguments from their payloads" {
+    const x = Some(1);
+    let number: Option[i32] = x;
+    testing.expect(number.is_some());
+    if number case Some(value) { testing.expect_eq(1, value); }
+    else { testing.expect(false); }
+
+    if wrapped case Some(inner) {
+        if inner case Some(value) { testing.expect_eq(42, value); }
+        else { testing.expect(false); }
+    } else { testing.expect(false); }
+
+    let bytes: Batch[2, u8] = batch;
+    if bytes case Batch.Items(items) { testing.expect_eq(4, items[1]); }
+    else { testing.expect(false); }
+}
+
+test "annotations and component types supply missing enum arguments" {
+    const result: Result[u8, bool] = Ok(7);
+    const missing: Option[i32] = None;
+    const nested: Option[Option[u8]] = Some(Option.None);
+    const pair: (Option[u8], Option[u16]) = (Some(2), None);
+    const record = Record{value: None};
+    const entries = [2]Option[u8]{Some(3), None};
+    const explicit = Some[u8](4);
+
+    if result case Ok(value) { testing.expect_eq(7, value); }
+    else { testing.expect(false); }
+    testing.expect(missing.is_none());
+    if nested case Some(inner) { testing.expect(inner.is_none()); }
+    else { testing.expect(false); }
+    testing.expect(pair[0].is_some());
+    testing.expect(pair[1].is_none());
+    testing.expect(record.value.is_none());
+    testing.expect(entries[0].is_some());
+    testing.expect(entries[1].is_none());
+    let byte: Option[u8] = explicit;
+    testing.expect(byte.is_some());
+}
+
+const make(N: usize): Result[usize, bool] = Ok(N);
+const choose(N: usize): Option[usize] = {
+    var selected: Option[usize] = None;
+    if N == 0 { return None; }
+    selected = Some(N);
+    return selected;
+};
+
+test "generic constant execution uses its own constructor context" {
+    testing.expect(make(5).is_ok());
+    testing.expect(choose(0).is_none());
+    if choose(8) case Some(value) { testing.expect_eq(8, value); }
+    else { testing.expect(false); }
+}

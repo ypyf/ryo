@@ -497,9 +497,12 @@ std::optional<ConstantExpression> TypeChecker::evaluate_generic_constant(
                            *declaration.declared_type, current_file_, current_parameters()));
         check_constant_type(*expected, current_file_);
     }
-    auto execution = declaration.body ? execute_constant_block(*declaration.body)
-                                      : ConstantBlockResult { ConstantBlockResult::Flow::Return,
-                                            execute_constant_expression(*declaration.expression) };
+    const auto saved_return = std::exchange(constant_return_type_, expected ? &*expected : nullptr);
+    auto execution = declaration.body
+        ? execute_constant_block(*declaration.body)
+        : ConstantBlockResult { ConstantBlockResult::Flow::Return,
+              execute_constant_expression(*declaration.expression, constant_return_type_) };
+    constant_return_type_ = saved_return;
     if (execution.flow == ConstantBlockResult::Flow::Break
         || execution.flow == ConstantBlockResult::Flow::Continue)
         report(current_file_, "loop control statement is outside a loop", span);
@@ -599,12 +602,14 @@ void TypeChecker::execute_compile_error(const Expr &expression, std::size_t file
     report(file, *text, expression.span);
 }
 
-std::optional<ConstantExpression> TypeChecker::execute_constant_expression(const Expr &expression)
+std::optional<ConstantExpression> TypeChecker::execute_constant_expression(
+    const Expr &expression, const HIRType *expected)
 {
     if (!charge_constant_work(1, expression.span))
         return std::nullopt;
     const auto checkpoint = diagnostics_.size();
-    auto value = resolve_constant_syntax(expression, current_file_, current_parameters());
+    auto value = resolve_constant_syntax(
+        expression, current_file_, current_parameters(), ConstantContext::Required, expected);
     if (value)
         value = TypeSubstitution(type_table_, effect_arguments_).constant(*value);
     const auto complete = [&](const ConstantExpression &component, const auto &self) -> bool {
@@ -650,7 +655,7 @@ TypeChecker::ConstantBlockResult TypeChecker::execute_constant_block(
                 return { };
             }
             return { ConstantBlockResult::Flow::Return,
-                execute_constant_expression(*statement.expression) };
+                execute_constant_expression(*statement.expression, constant_return_type_) };
         }
         auto result = execute_constant_statement(statement);
         if (result.flow != ConstantBlockResult::Flow::Next)
@@ -700,7 +705,7 @@ TypeChecker::ConstantBlockResult TypeChecker::execute_constant_statement(const S
         }
         std::optional<ConstantExpression> value;
         if (local.expression) {
-            value = execute_constant_expression(*local.expression);
+            value = execute_constant_expression(*local.expression, type ? &*type : nullptr);
             if (!value)
                 break;
             if (!type)
@@ -785,9 +790,6 @@ TypeChecker::ConstantBlockResult TypeChecker::execute_constant_statement(const S
                 statement.span);
             break;
         }
-        auto value = execute_constant_expression(*statement.second_expression);
-        if (!value)
-            break;
         if (!components.empty()) {
             for (auto &constant_frame : std::views::reverse(constant_frames_)) {
                 const auto found = constant_frame.find(name);
@@ -869,6 +871,10 @@ TypeChecker::ConstantBlockResult TypeChecker::execute_constant_statement(const S
                             statement.span);
                     break;
                 }
+                auto value = execute_constant_expression(
+                    *statement.second_expression, &type_table_.records[type_id]);
+                if (!value)
+                    break;
                 value = convert_constant_value(
                     std::move(*value), type_table_.records[type_id], statement.span);
                 if (!value || !charge_constant_value(*value, statement.span))
@@ -944,6 +950,9 @@ TypeChecker::ConstantBlockResult TypeChecker::execute_constant_statement(const S
             if (found == constant_frame.end())
                 continue;
             const auto type = type_table_.records[found->second.type];
+            auto value = execute_constant_expression(*statement.second_expression, &type);
+            if (!value)
+                break;
             if (statement.assignment_operator != SyntaxOperator::Assign) {
                 if (!found->second.value) {
                     report(current_file_, "read of uninitialized compile-time variable",
