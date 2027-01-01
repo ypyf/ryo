@@ -1,0 +1,22 @@
+namespace bench
+
+priv fn lookup_total(limit: u64) -> u64 fails { NotFound } {
+    let values = std.Map.new<u64, u64>()
+    for key in 0..limit {
+        values.insert(key, key * 3 + 1)
+    }
+    let total: u64 = 0
+    for key in 0..limit {
+        total += values.get(key)?
+    }
+    total
+}
+
+pub fn main() -> u8 needs { std.sys.Host } fails { std.sys.IoError, NotFound } {
+    let timer = std.time.Timer.start()
+    let result = lookup_total(1_000_000)?
+    let elapsed_ns = timer.elapsed_ns()
+    std.sys.Stdio.write_out("${result}\n")?
+    std.sys.Stdio.eprintln("blood_timer_ns=${elapsed_ns}")
+    0
+}

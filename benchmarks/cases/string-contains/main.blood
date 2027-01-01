@@ -1,0 +1,18 @@
+namespace bench
+
+pub fn main() -> u8 needs { std.sys.Host } fails { std.sys.IoError } {
+    let timer = std.time.Timer.start()
+    let text = std.text.repeat("ryo-benchmark-", 512)
+    let matches: u64 = 0
+    let queries: u64 = 10_000
+    for query in 0..queries {
+        let needle = if query % 2 == 0 { "benchmark" } else { "not-present" }
+        if text.contains(needle) {
+            matches += 1
+        }
+    }
+    let elapsed_ns = timer.elapsed_ns()
+    std.sys.Stdio.write_out("${matches}\n")?
+    std.sys.Stdio.eprintln("blood_timer_ns=${elapsed_ns}")
+    0
+}

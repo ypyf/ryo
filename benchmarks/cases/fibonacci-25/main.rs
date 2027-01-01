@@ -4,5 +4,9 @@ fn fib(n: i64) -> i64 {
 }
 
 fn main() {
-    println!("{}", fib(25));
+    let started = std::time::Instant::now();
+    let result = fib(25);
+    let elapsed_ns = started.elapsed().as_nanos();
+    println!("{result}");
+    eprintln!("rust_timer_ns={elapsed_ns}");
 }

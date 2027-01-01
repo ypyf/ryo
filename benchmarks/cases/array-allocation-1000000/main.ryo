@@ -1,12 +1,18 @@
 import { Failure } from "std/effects";
 import "std/fmt";
 import "std/mem";
+import "std/time";
 
 func main() {
+    let started = time.MonotonicClock.now() |> time.SystemClock{};
     {
         values := mem.alloc[i64](1000000);
         defer mem.free(values);
-        fmt.print("{}\n", values.len);
+        let result = values.len;
+        let finished = time.MonotonicClock.now() |> time.SystemClock{};
+        let elapsed = finished.duration_since(started);
+        fmt.print("{}\n", result);
+        fmt.eprint("ryo_timer_ns={}\n", elapsed.as_nanos());
     } |> mem.HeapAlloc{} catch Failure[mem.AllocationError].raise(_) => {
         fmt.print("allocation failure\n");
     };

@@ -3,6 +3,7 @@ import "std/fmt";
 import "std/iter";
 import "std/mem";
 import "std/string";
+import "std/time";
 
 type Checksum struct {
     value: u64,
@@ -35,8 +36,13 @@ func run() u64 uses {mem.Alloc, Failure[string.StringError]} {
 }
 
 func main() {
+    let started = time.MonotonicClock.now() |> time.SystemClock{};
     {
-        fmt.print("{}\n", run());
+        let result = run();
+        let finished = time.MonotonicClock.now() |> time.SystemClock{};
+        let elapsed = finished.duration_since(started);
+        fmt.print("{}\n", result);
+        fmt.eprint("ryo_timer_ns={}\n", elapsed.as_nanos());
     } |> mem.HeapAlloc{} catch Failure[string.StringError].raise(_) => {
         fmt.print("string failure\n");
     };

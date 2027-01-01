@@ -1,12 +1,18 @@
 package main
 
 import (
-    "fmt"
-    "runtime"
+	"fmt"
+	"os"
+	"runtime"
+	"time"
 )
 
 func main() {
-    values := make([]int64, 0, 1_000_000)
-    runtime.KeepAlive(values)
-    fmt.Println(1_000_000)
+	started := time.Now()
+	values := make([]int64, 0, 1_000_000)
+	runtime.KeepAlive(values)
+	result := cap(values)
+	elapsedNS := time.Since(started).Nanoseconds()
+	fmt.Println(result)
+	fmt.Fprintf(os.Stderr, "go_timer_ns=%d\n", elapsedNS)
 }

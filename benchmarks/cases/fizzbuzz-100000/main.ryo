@@ -1,6 +1,8 @@
 import "std/fmt";
+import "std/time";
 
 func main() {
+    let started = time.MonotonicClock.now() |> time.SystemClock{};
     var total: i64 = 0;
     var n: i64 = 1;
     while n <= 100000 {
@@ -15,5 +17,8 @@ func main() {
         }
         n += 1;
     }
+    let finished = time.MonotonicClock.now() |> time.SystemClock{};
+    let elapsed = finished.duration_since(started);
     fmt.print("{}\n", total);
+    fmt.eprint("ryo_timer_ns={}\n", elapsed.as_nanos());
 }

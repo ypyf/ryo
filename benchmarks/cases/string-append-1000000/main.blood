@@ -1,0 +1,18 @@
+namespace bench
+
+pub fn main() -> u8 needs { std.sys.Host } fails { std.sys.IoError } {
+    let timer = std.time.Timer.start()
+    let iterations: u64 = 1_000_000
+    let text = std.text.Builder.new()
+    for _ in 0..iterations {
+        text.push_str("ryo-")
+    }
+    let checksum: u64 = text.len()
+    for byte in text.view_of() {
+        checksum += byte.to_u64()
+    }
+    let elapsed_ns = timer.elapsed_ns()
+    std.sys.Stdio.write_out("${checksum}\n")?
+    std.sys.Stdio.eprintln("blood_timer_ns=${elapsed_ns}")
+    0
+}

@@ -1,8 +1,7 @@
-"""Reproducible native benchmark for Rust, Go, Odin, and Ryo.
+"""Reproducible native benchmark for Rust, Go, Blood, and Ryo.
 
-Compilation and executable runtime are reported separately. Runtime numbers
-discard warm-up launches and report the median, minimum, and maximum of repeated
-process launches. Each case compares stdout before reporting timing results.
+The driver times compilation. Each executable reports its own elapsed time in
+nanoseconds on stderr and its result on stdout. All launches are validated.
 """
 
 from __future__ import annotations
@@ -32,7 +31,7 @@ class RuntimeMeasurement:
     max_ms: float
 
 
-LANGUAGES = ("Rust", "Go", "Odin", "Ryo")
+LANGUAGES = ("Rust", "Go", "Blood", "Ryo")
 
 CASES = (
     BenchmarkCase("fibonacci(25)", "fibonacci-25", "75025"),
@@ -56,9 +55,14 @@ CASES = (
 def resolve_tool(environment_name: str, default: str) -> Path:
     configured = os.environ.get(environment_name)
     if configured:
-        return Path(configured).expanduser()
+        path = Path(configured).expanduser()
+        return path.absolute() if path.is_file() else path
     found = shutil.which(default)
-    return Path(found) if found else Path(default)
+    if found:
+        return Path(found).absolute()
+    if default == "blood":
+        return Path.home() / ".blood" / "bin" / "blood"
+    return Path(default)
 
 
 def require_tool(path: Path, label: str, environment_name: str) -> None:
@@ -67,9 +71,9 @@ def require_tool(path: Path, label: str, environment_name: str) -> None:
     raise RuntimeError(f"Cannot find {label}. Set {environment_name} or add it to PATH.")
 
 
-def run_checked(command: list[str]) -> subprocess.CompletedProcess[str]:
+def run_checked(command: list[str], *, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
     try:
-        return subprocess.run(command, check=True, capture_output=True, text=True)
+        return subprocess.run(command, cwd=cwd, check=True, capture_output=True, text=True)
     except subprocess.CalledProcessError as error:
         details = error.stderr.strip() or error.stdout.strip()
         raise RuntimeError(
@@ -77,32 +81,46 @@ def run_checked(command: list[str]) -> subprocess.CompletedProcess[str]:
         ) from error
 
 
-def measure_runtime(command: list[str], runs: int, warmups: int) -> tuple[RuntimeMeasurement, str]:
-    for _ in range(warmups):
-        run_checked(command)
-    times: list[float] = []
-    output = ""
-    for _ in range(runs):
-        started = time.perf_counter()
-        result = run_checked(command)
-        times.append((time.perf_counter() - started) * 1000.0)
+def parse_timer_ns(language: str, stderr: str) -> int:
+    prefix = f"{language.lower()}_timer_ns="
+    values = [line[len(prefix):] for line in stderr.splitlines() if line.startswith(prefix)]
+    if len(values) != 1 or not values[0].isascii() or not values[0].isdecimal():
+        raise ValueError(f"expected one {prefix}<nanoseconds> on stderr, got {stderr!r}")
+    return int(values[0])
+
+
+def measure_runtime(
+    case: BenchmarkCase, language: str, binary: Path, runs: int, warmups: int,
+) -> RuntimeMeasurement:
+    times_ns = []
+    for index in range(warmups + runs):
+        result = run_checked([str(binary)])
+        context = f"{case.name} ({language}, launch {index + 1})"
         output = result.stdout.strip()
+        if output != case.expected_output:
+            raise RuntimeError(f"{context}: expected {case.expected_output!r}, got {output!r}")
+        try:
+            elapsed_ns = parse_timer_ns(language, result.stderr)
+        except ValueError as error:
+            raise RuntimeError(f"{context}: {error}") from error
+        if index >= warmups:
+            times_ns.append(elapsed_ns)
     return RuntimeMeasurement(
-        median_ms=statistics.median(times),
-        min_ms=min(times),
-        max_ms=max(times),
-    ), output
+        median_ms=statistics.median(times_ns) / 1_000_000,
+        min_ms=min(times_ns) / 1_000_000,
+        max_ms=max(times_ns) / 1_000_000,
+    )
 
 
-def measure_compile(command: list[str]) -> float:
+def measure_compile(command: list[str], *, cwd: Path | None = None) -> float:
     started = time.perf_counter()
-    run_checked(command)
+    run_checked(command, cwd=cwd)
     return (time.perf_counter() - started) * 1000.0
 
 
 def compile_case(
     case: BenchmarkCase, directory: Path, rustc: Path | None, go: Path | None,
-    odin: Path | None, ryo: Path,
+    blood: Path | None, ryo: Path,
 ) -> dict[str, tuple[Path, float]]:
     result: dict[str, tuple[Path, float]] = {}
     case_id = "".join(character if character.isalnum() else "_" for character in case.name)
@@ -110,9 +128,7 @@ def compile_case(
 
     ryo_project = directory / f"{case_id}_ryo"
     ryo_project.mkdir()
-    (ryo_project / "main.ryo").write_text(
-        (source_dir / "main.ryo").read_text(encoding="utf-8"), encoding="utf-8"
-    )
+    shutil.copyfile(source_dir / "main.ryo", ryo_project / "main.ryo")
     ryo_binary = directory / f"{case_id}_ryo_bin"
     ryo_compile = measure_compile([
         str(ryo), "build", str(ryo_project), "--release", "-o", str(ryo_binary),
@@ -136,13 +152,17 @@ def compile_case(
         ])
         result["Go"] = (go_binary, go_compile)
 
-    if odin is not None:
-        odin_file = source_dir / "main.odin"
-        odin_binary = directory / f"{case_id}_odin"
-        odin_compile = measure_compile([
-            str(odin), "build", str(odin_file), "-file", "-o:speed", f"-out:{odin_binary}",
-        ])
-        result["Odin"] = (odin_binary, odin_compile)
+    if blood is not None:
+        blood_project = directory / f"{case_id}_blood"
+        blood_project.mkdir()
+        for name in ("package.blood", "main.blood"):
+            shutil.copyfile(source_dir / name, blood_project / name)
+        blood_binary = directory / f"{case_id}_blood_bin"
+        blood_compile = measure_compile(
+            [str(blood), "build", ".", "--release", "-o", str(blood_binary)],
+            cwd=blood_project,
+        )
+        result["Blood"] = (blood_binary, blood_compile)
     return result
 
 
@@ -155,7 +175,7 @@ def parse_arguments() -> argparse.Namespace:
         help="run only this case, repeat the option to select several cases",
     )
     parser.add_argument("--skip-go", action="store_true", help="skip Go benchmarks")
-    parser.add_argument("--skip-odin", action="store_true", help="skip Odin benchmarks")
+    parser.add_argument("--skip-blood", action="store_true", help="skip Blood benchmarks")
     return parser.parse_args()
 
 
@@ -174,47 +194,40 @@ def main() -> None:
     if go is not None and not (go.is_file() or shutil.which(str(go))):
         print("warning: go was not found, continuing without Go")
         go = None
-    odin = None if args.skip_odin else resolve_tool("ODIN_BIN", "odin")
-    if odin is not None and not (odin.is_file() or shutil.which(str(odin))):
-        print("warning: odin was not found, continuing without Odin")
-        odin = None
+    blood = None if args.skip_blood else resolve_tool("BLOOD_BIN", "blood")
+    if blood is not None and not (blood.is_file() or shutil.which(str(blood))):
+        print("warning: blood was not found, continuing without Blood")
+        blood = None
 
     selected = set(args.case or [case.name for case in CASES])
     cases = [case for case in CASES if case.name in selected]
-    print("=== Native benchmark: Rust (-O), Go, Odin (-o:speed), and Ryo (--release) ===")
-    print(f"Ryo compiler : {ryo}")
-    print(f"Rust compiler: {rustc or 'unavailable'}")
-    print(f"Go compiler  : {go or 'unavailable'}")
-    print(f"Odin compiler: {odin or 'unavailable'}")
-    print(f"Runs        : {args.runs} (+ {args.warmups} warm-up)\n")
+    print("=== Native benchmark: Rust (-O), Go, Blood (--release), and Ryo (--release) ===")
+    print(f"Ryo compiler  : {ryo}")
+    print(f"Rust compiler : {rustc or 'unavailable'}")
+    print(f"Go compiler   : {go or 'unavailable'}")
+    print(f"Blood compiler: {blood or 'unavailable'}")
+    print("Runtime       : in-process timers")
+    print(f"Runs          : {args.runs} (+ {args.warmups} warm-up)\n")
 
     with tempfile.TemporaryDirectory(prefix="ryo_benchmark_") as temporary:
         directory = Path(temporary)
         for case in cases:
             print(f"--- {case.name} ---")
-            artifacts = compile_case(case, directory, rustc, go, odin, ryo)
+            artifacts = compile_case(case, directory, rustc, go, blood, ryo)
             measurements = {
-                language: measure_runtime([str(artifacts[language][0])], args.runs, args.warmups)
+                language: measure_runtime(
+                    case, language, artifacts[language][0], args.runs, args.warmups
+                )
                 for language in LANGUAGES
                 if language in artifacts
             }
-            outputs = {language: value[1] for language, value in measurements.items()}
-            if len(set(outputs.values())) != 1:
-                raise RuntimeError(f"{case.name}: output mismatch: {outputs!r}")
-            if next(iter(outputs.values())) != case.expected_output:
-                raise RuntimeError(
-                    f"{case.name}: expected {case.expected_output!r}, got {outputs!r}"
+            print(f"Output        : {case.expected_output} (verified for all launches)")
+            for language, timing in measurements.items():
+                print(f"{language + ' compile':14}: {artifacts[language][1]:9.2f} ms")
+                print(
+                    f"{language + ' runtime':14}: median={timing.median_ms:10.6f} ms, "
+                    f"min={timing.min_ms:10.6f} ms, max={timing.max_ms:10.6f} ms"
                 )
-            print("Output      : " + " | ".join(f"{k}={v!r}" for k, v in outputs.items()))
-            for language in LANGUAGES:
-                if language in artifacts and artifacts[language][1]:
-                    print(f"{language + ' compile':14}: {artifacts[language][1]:9.2f} ms")
-                if language in measurements:
-                    timing = measurements[language][0]
-                    print(
-                        f"{language + ' runtime':14}: median={timing.median_ms:9.3f} ms, "
-                        f"min={timing.min_ms:9.3f} ms, max={timing.max_ms:9.3f} ms"
-                    )
             print()
     print("Benchmark completed.")
 

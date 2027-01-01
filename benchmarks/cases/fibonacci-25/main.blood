@@ -1,0 +1,17 @@
+namespace bench
+
+priv fn fib(n: i64) -> i64 {
+    if n <= 1 {
+        return n
+    }
+    fib(n - 1) + fib(n - 2)
+}
+
+pub fn main() -> u8 needs { std.sys.Host } fails { std.sys.IoError } {
+    let timer = std.time.Timer.start()
+    let result = fib(25)
+    let elapsed_ns = timer.elapsed_ns()
+    std.sys.Stdio.write_out("${result}\n")?
+    std.sys.Stdio.eprintln("blood_timer_ns=${elapsed_ns}")
+    0
+}

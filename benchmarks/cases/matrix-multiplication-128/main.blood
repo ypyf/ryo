@@ -1,0 +1,34 @@
+namespace bench
+
+pub fn main() -> u8 needs { std.sys.Host } fails { std.sys.IoError } {
+    let timer = std.time.Timer.start()
+    let size: u64 = 128
+    let cells = size * size
+    let a = Vec.filled<i64>(cells, 0)
+    let b = Vec.filled<i64>(cells, 0)
+    let c = Vec.filled<i64>(cells, 0)
+    for row in 0..size {
+        for column in 0..size {
+            let value = (row + column + 1).to_i64()
+            a[row * size + column] = value
+            b[row * size + column] = value
+        }
+    }
+    for row in 0..size {
+        for column in 0..size {
+            let value: i64 = 0
+            for inner in 0..size {
+                value += a[row * size + inner] * b[inner * size + column]
+            }
+            c[row * size + column] = value
+        }
+    }
+    let total: i64 = 0
+    for value in c {
+        total += value
+    }
+    let elapsed_ns = timer.elapsed_ns()
+    std.sys.Stdio.write_out("${total}\n")?
+    std.sys.Stdio.eprintln("blood_timer_ns=${elapsed_ns}")
+    0
+}

@@ -1,0 +1,15 @@
+namespace bench
+
+pub fn main() -> u8 needs { std.sys.Host } fails { std.sys.IoError } {
+    let timer = std.time.Timer.start()
+    let count: u64 = 1_000_000
+    let values = Vec.filled<u64>(count, 0)
+    for index in 0..count {
+        values[index] = index
+    }
+    let result = values[count - 1]
+    let elapsed_ns = timer.elapsed_ns()
+    std.sys.Stdio.write_out("${result}\n")?
+    std.sys.Stdio.eprintln("blood_timer_ns=${elapsed_ns}")
+    0
+}

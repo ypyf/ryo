@@ -3,8 +3,10 @@ import "std/fmt";
 import "std/collections/hashmap";
 import "std/mem";
 import "std/option";
+import "std/time";
 
 func main() {
+    let started = time.MonotonicClock.now() |> time.SystemClock{};
     {
         var values = hashmap.HashMap[u64, u64].new();
         defer values.drop();
@@ -13,8 +15,11 @@ func main() {
             _ := values.insert(key, key * 3 + 1);
             key += 1;
         }
-        fmt.print("{}\n", values.len()) catch _ => ();
-
+        let result = values.len();
+        let finished = time.MonotonicClock.now() |> time.SystemClock{};
+        let elapsed = finished.duration_since(started);
+        fmt.print("{}\n", result) catch _ => ();
+        fmt.eprint("ryo_timer_ns={}\n", elapsed.as_nanos()) catch _ => panic();
     } |> mem.HeapAlloc{} catch Failure[mem.AllocationError].raise(_) => {
         fmt.print("allocation failure\n") catch _ => ();
     };

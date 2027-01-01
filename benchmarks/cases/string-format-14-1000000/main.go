@@ -3,10 +3,13 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"os"
 	"strings"
+	"time"
 )
 
 func main() {
+	started := time.Now()
 	payload := strings.Repeat("format-", 2)
 	var checksum uint64
 	var formatted bytes.Buffer
@@ -19,5 +22,7 @@ func main() {
 			checksum += uint64(output[index])
 		}
 	}
+	elapsedNS := time.Since(started).Nanoseconds()
 	fmt.Println(checksum)
+	fmt.Fprintf(os.Stderr, "go_timer_ns=%d\n", elapsedNS)
 }

@@ -1,4 +1,5 @@
 import "std/fmt";
+import "std/time";
 
 func fib(n: i64) i64 {
     if n <= 1 {
@@ -8,5 +9,10 @@ func fib(n: i64) i64 {
 }
 
 func main() {
-    fmt.print("{}\n", fib(25));
+    let started = time.MonotonicClock.now() |> time.SystemClock{};
+    let result = fib(25);
+    let finished = time.MonotonicClock.now() |> time.SystemClock{};
+    let elapsed = finished.duration_since(started);
+    fmt.print("{}\n", result);
+    fmt.eprint("ryo_timer_ns={}\n", elapsed.as_nanos());
 }

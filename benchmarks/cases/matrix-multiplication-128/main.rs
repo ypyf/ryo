@@ -1,4 +1,5 @@
 fn main() {
+    let started = std::time::Instant::now();
     const SIZE: usize = 128;
     let mut a = vec![0i64; SIZE * SIZE];
     let mut b = vec![0i64; SIZE * SIZE];
@@ -19,5 +20,7 @@ fn main() {
         }
     }
     let total: i64 = c.iter().sum();
+    let elapsed_ns = started.elapsed().as_nanos();
     println!("{}", total);
+    eprintln!("rust_timer_ns={elapsed_ns}");
 }

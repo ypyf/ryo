@@ -1,0 +1,17 @@
+namespace bench
+
+pub fn main() -> u8 needs { std.sys.Host } fails { std.sys.IoError } {
+    let timer = std.time.Timer.start()
+    let left = std.text.repeat("LEFT----", 4)
+    let right = std.text.repeat("RIGHT---", 4)
+    let iterations: u64 = 1_000_000
+    let total: u64 = 0
+    for iteration in 0..iterations {
+        let joined = std.text.concat(left, right)
+        total += joined.len() + joined.byte(iteration % joined.len()).to_u64()
+    }
+    let elapsed_ns = timer.elapsed_ns()
+    std.sys.Stdio.write_out("${total}\n")?
+    std.sys.Stdio.eprintln("blood_timer_ns=${elapsed_ns}")
+    0
+}

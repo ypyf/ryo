@@ -1,0 +1,13 @@
+namespace bench
+
+pub fn main() -> u8 needs { std.sys.Host } fails { std.sys.IoError } {
+    let timer = std.time.Timer.start()
+    let requested: u64 = 1_000_000
+    let values = Vec.with_capacity<u64>(requested)
+    // Read the capacity so the allocation stays observable without initializing elements.
+    let result: u64 = if values.cap() >= requested { requested } else { values.cap() }
+    let elapsed_ns = timer.elapsed_ns()
+    std.sys.Stdio.write_out("${result}\n")?
+    std.sys.Stdio.eprintln("blood_timer_ns=${elapsed_ns}")
+    0
+}

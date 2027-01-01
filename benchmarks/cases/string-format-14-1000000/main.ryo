@@ -3,6 +3,7 @@ import "std/fmt";
 import "std/io";
 import "std/mem";
 import "std/string";
+import "std/time";
 
 func run() u64 uses {mem.Alloc, Failure[string.StringError]} {
     var payload = string.String.new();
@@ -35,7 +36,14 @@ func run() u64 uses {mem.Alloc, Failure[string.StringError]} {
 }
 
 func main() {
-    fmt.print("{}\n", run()) |> mem.HeapAlloc{} catch {
+    let started = time.MonotonicClock.now() |> time.SystemClock{};
+    {
+        let result = run();
+        let finished = time.MonotonicClock.now() |> time.SystemClock{};
+        let elapsed = finished.duration_since(started);
+        fmt.print("{}\n", result);
+        fmt.eprint("ryo_timer_ns={}\n", elapsed.as_nanos());
+    } |> mem.HeapAlloc{} catch {
         Failure[string.StringError].raise(_) => {
             fmt.print("string failure\n") catch _ => ();
         },
