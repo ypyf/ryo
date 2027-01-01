@@ -135,6 +135,14 @@ test "format reports a short fixed-buffer write and stops at its prefix" {
     testing.expect(out.written() == "xab");
 }
 
+test "fmt.format writes mixed arguments to the active writer" {
+    var storage: [32]u8;
+    var out = io.FixedBuffer.new(storage[..]);
+    fmt.format("{} = 0x{:04x}", "value"[..], u16(42))
+        |> &out catch Failure[io.IoError].raise(_) => testing.expect(false);
+    testing.expect_eq("value = 0x002a", out.written());
+}
+
 test "format writes placeholders, literals, and escaped braces" {
     var formatter = fmt.Formatter.new();
     var storage: [64]u8;

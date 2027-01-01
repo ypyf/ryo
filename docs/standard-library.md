@@ -475,8 +475,8 @@ pub type Formatter struct {
     pub func zero_pad(self: *const Self) bool;
 }
 pub func write_text(f: *Formatter, text: []const u8) uses {io.Writer};
-pub func write[N: usize, T: Display](f: *Formatter, const template: [N]u8, args: ...T)
-    uses {io.Writer};
+pub func write[N: usize, T: Display](f: *Formatter, const template: [N]u8, args: ...T) uses {io.Writer};
+pub func format[N: usize, T: Display](const template: [N]u8, args: ...T) uses {io.Writer};
 pub func print[N: usize, T: Display](const template: [N]u8, args: ...T);
 pub func eprint[N: usize, T: Display](const template: [N]u8, args: ...T);
 ```
@@ -554,6 +554,10 @@ the built-in `Display` instances expose `io.Writer` and do not allocate.
 `Formatter` stores mutable formatting state and has no IO operations. Custom
 handlers and instances determine their own storage requirements and failure
 types.
+
+`fmt.format` creates a fresh `Formatter` and calls `fmt.write` to send the
+formatted bytes to the active `io.Writer`. Use `fmt.write` directly when you
+already have a formatter, such as the one passed to `Display.format`.
 
 `fmt.print` formats through `io.Stdout`, and `fmt.eprint` formats through
 `io.Stderr`, so callers do not need to install a writer handler. Neither adds a

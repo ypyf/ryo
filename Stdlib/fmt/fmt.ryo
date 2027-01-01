@@ -642,6 +642,11 @@ pub func write[N: usize, T: Display](f: *Formatter, const template: [N]u8, args:
     io.Writer.write_all(spec.text[position..position + spec.trailing]);
 }
 
+pub func format[N: usize, T: Display](const template: [N]u8, args: ...T) uses {io.Writer} {
+    var formatter = Formatter.new();
+    write(&formatter, template, ...args);
+}
+
 pub func print[N: usize, T: Display](const template: [N]u8, args: ...T) uses {Failure[io.IoError]} {
     var formatter = Formatter.new();
     write(&formatter, template, ...args) |> io.Stdout{};
