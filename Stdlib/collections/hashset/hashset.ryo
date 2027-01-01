@@ -9,7 +9,7 @@ import { Option.Some, Option.None } from "std/option";
 pub type HashSet[K: hash.Hash] struct {
     entries: hashmap.HashMap[K, ()],
 
-    @inline(always)
+    @inline
     pub func new() Self {
         return Self{entries: hashmap.HashMap.new()};
     }
@@ -31,26 +31,20 @@ pub type HashSet[K: hash.Hash] struct {
 
     pub func insert(self: *Self, key: K) bool uses {mem.Alloc, Failure[mem.AllocationError]} {
         let previous = self.entries.insert(key, ());
-        if previous case Some(_) {
-            return false;
-        } else {
-            return true;
-        }
+        return previous.is_none();
     }
 
     pub func remove(self: *Self, key: K) bool {
         let previous = self.entries.remove(key);
-         if previous case Some(_) {
-            return true;
-        } else {
-            return false;
-        }
+        return previous.is_some();
     }
 
+    @inline
     pub func clear(self: *Self) {
         self.entries.clear();
     }
 
+    @inline
     pub func drop(self: *Self) uses {mem.Alloc} {
         self.entries.drop();
     }

@@ -17,12 +17,12 @@ pub type CString struct {
         return Self{buffer: buffer};
     }
 
-    @inline(always)
+    @inline
     pub func as_ptr(self: Self) *const ffi.c_char {
         return ptr_cast[*const ffi.c_char](self.buffer.ptr);
     }
 
-    @inline(always)
+    @inline
     pub func as_bytes(self: Self) []const u8 {
         return []const u8(self.buffer.ptr, self.buffer.len - 1);
     }
@@ -37,10 +37,12 @@ pub type CString struct {
         return self.len() == 0;
     }
 
+    @inline
     pub func clone(self: Self) Self uses {mem.Alloc, Failure[mem.AllocationError]} {
         return CString.from_slice(self.as_bytes());
     }
 
+    @inline
     pub func drop(self: *Self) uses {mem.Alloc} {
         mem.free(self.buffer);
         self.buffer = nil;

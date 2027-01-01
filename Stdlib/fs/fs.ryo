@@ -19,10 +19,8 @@ pub type PathKind = kinds.PathKind;
 
 if sys.target.os == "windows" {
     import "std/fs/platform/windows" as platform;
-    type DirectoryHandle = platform.DirHandle;
 } else if sys.target.os == "linux" || sys.target.os == "macos" {
     import "std/fs/platform/posix" as platform;
-    type DirectoryHandle = platform.DirHandle;
 } else {
     compile_error("std/fs requires a Windows, Linux, or macOS target");
 }
@@ -43,7 +41,7 @@ pub type DirEntry struct {
 }
 
 pub type Dir struct {
-    handle: DirectoryHandle,
+    handle: platform.DirHandle,
     entry: *ffi.c_void,
     first: bool,
     closed: bool,
@@ -89,14 +87,7 @@ pub func open(path: []const u8) Dir uses {mem.Alloc, Failure[FsError]} {
     cs := cstring.CString.from_slice(path)
         catch Failure.raise(_) => Failure.raise(FsError.AllocationFailed);
     defer cs.drop();
-    var result: platform.OpenResult;
-    if sys.target.os == "windows" {
-        result = platform.open(cs.as_ptr()) catch Failure.raise(_) => {
-            Failure.raise(FsError.AllocationFailed);
-        };
-    } else {
-        result = platform.open(cs.as_ptr());
-    }
+    let result = platform.open(cs.as_ptr());
     if !result.valid {
         Failure.raise(FsError.OsError(result.error_code));
     }
@@ -120,12 +111,17 @@ pub func kind(path: []const u8) PathKind uses {mem.Alloc, Failure[FsError]} {
     return result;
 }
 
+@inline
 pub func exists(path: []const u8) bool uses {mem.Alloc, Failure[FsError]} {
     return kind(path) != kinds.PathKind.Missing;
 }
+
+@inline
 pub func is_file(path: []const u8) bool uses {mem.Alloc, Failure[FsError]} {
     return kind(path) == kinds.PathKind.RegularFile;
 }
+
+@inline
 pub func is_dir(path: []const u8) bool uses {mem.Alloc, Failure[FsError]} {
     return kind(path) == kinds.PathKind.Directory;
 }
@@ -150,8 +146,7 @@ pub func remove(path: []const u8) uses {mem.Alloc, Failure[FsError]} {
     }
 }
 
-pub func rename(source_path: []const u8, destination_path: []const u8)
-    uses {mem.Alloc, Failure[FsError]} {
+pub func rename(source_path: []const u8, destination_path: []const u8) uses {mem.Alloc, Failure[FsError]} {
     source := cstring.CString.from_slice(source_path)
         catch Failure.raise(_) => Failure.raise(FsError.AllocationFailed);
     defer source.drop();

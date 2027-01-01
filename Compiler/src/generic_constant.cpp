@@ -148,6 +148,9 @@ std::optional<ConstantExpression> TypeChecker::apply_generic_constant(const VarR
             application.span);
         return std::nullopt;
     }
+    if (condition_bindings_)
+        bind_condition_parameters(
+            &declaration, binding.file_index, declaration.parameter_constraints);
     auto supplied
         = normalize_generic_constant_arguments(declaration, application, file, parameters);
     if (!supplied)
@@ -197,6 +200,9 @@ ConstantExpression TypeChecker::specialize_constant_application(
 std::optional<ConstantExpression> TypeChecker::generic_constant_contract(const VarRef &binding)
 {
     const auto &declaration = *binding.declaration;
+    if (condition_bindings_)
+        bind_condition_parameters(
+            &declaration, binding.file_index, declaration.parameter_constraints);
     if (const auto found = constant_contracts_.find(&declaration);
         found != constant_contracts_.end())
         return found->second;

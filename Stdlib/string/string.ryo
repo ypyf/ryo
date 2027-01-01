@@ -18,7 +18,7 @@ pub type StringError enum {
 pub type String struct {
     storage: vec.Vec[u8],
 
-    @inline(always)
+    @inline
     pub func new() Self {
         return Self{storage: vec.Vec[u8].new()};
     }
@@ -37,6 +37,7 @@ pub type String struct {
         return Self{storage: v};
     }
 
+    @inline
     pub func from_slices(parts: ...[]const u8) Self uses {mem.Alloc, Failure[StringError]} {
         // Copies raw bytes without validating UTF-8.
         return String.from_validated_slices(...parts);
@@ -56,7 +57,7 @@ pub type String struct {
         return Self{storage: v};
     }
 
-    @inline(always)
+    @inline
     pub func as_bytes(self: Self) []const u8 {
         return self.storage.as_slice();
     }
@@ -71,13 +72,12 @@ pub type String struct {
         return self.storage.is_empty();
     }
 
+    @inline
     pub func reserve(self: *Self, additional: usize) uses {mem.Alloc, Failure[StringError]} {
         self.storage.reserve(additional)
-            catch Failure.raise(_) =>
-                Failure.raise(StringError.AllocationError);
+            catch Failure.raise(_) => Failure.raise(StringError.AllocationError);
     }
 
-    @inline
     pub func byte_at(self: Self, index: usize) Option[u8] {
         if index >= self.storage.len() {
             return None;
@@ -144,11 +144,9 @@ pub type String struct {
         return None;
     }
 
+    @inline
     pub func contains(self: Self, needle: Self) bool {
-        switch self.index_of(needle) {
-        case Some(_): return true;
-        case None: return false;
-        }
+        return self.index_of(needle).is_some();
     }
 
     pub func substring(self: Self, start: usize, end: usize) Self uses {mem.Alloc, Failure[StringError]} {
@@ -193,6 +191,7 @@ pub type String struct {
         return 0;
     }
 
+    @inline
     pub func is_ascii(self: Self) bool {
         return unicode.is_ascii(self.as_bytes());
     }
@@ -215,10 +214,12 @@ pub type String struct {
         return []u32(buffer.ptr, char_index);
     }
 
+    @inline
     pub func clone(self: Self) Self uses {mem.Alloc, Failure[StringError]} {
         return String.from_slice(self.as_bytes());
     }
 
+    @inline
     pub func append(self: *Self, suffix: []const u8) uses {mem.Alloc, Failure[StringError]} {
         // The caller must provide a complete, valid UTF-8 suffix. This is the
         // unchecked fast path for literals and already-validated byte views.
@@ -227,10 +228,9 @@ pub type String struct {
         self.append_validated(suffix);
     }
 
+    @inline
     func append_validated(self: *Self, suffix: []const u8) uses {mem.Alloc, Failure[StringError]} {
-        self.storage.append(suffix) catch Failure.raise(_) => {
-                Failure.raise(StringError.AllocationError);
-        };
+        self.storage.append(suffix) catch Failure.raise(_) => Failure.raise(StringError.AllocationError);
     }
 
     @inline
@@ -238,6 +238,7 @@ pub type String struct {
         vec.Vec[u8].clear(&self.storage);
     }
 
+    @inline
     pub func drop(self: *Self) uses {mem.Alloc} {
         vec.Vec[u8].drop(&self.storage);
     }
@@ -259,25 +260,27 @@ instance iter.Iterable[u32] for String {
 }
 
 instance io.Writer for String {
-    func write(self: *Self, bytes: []const u8) usize
-        uses {mem.Alloc, Failure[StringError]} {
+    @inline
+    func write(self: *Self, bytes: []const u8) usize uses {mem.Alloc, Failure[StringError]} {
         self.append_validated(bytes);
         return bytes.len;
     }
 
-    func write_all(self: *Self, bytes: []const u8)
-        uses {mem.Alloc, Failure[StringError]} {
+    @inline
+    func write_all(self: *Self, bytes: []const u8) uses {mem.Alloc, Failure[StringError]} {
         self.append_validated(bytes);
     }
 }
 
 instance ops.Eq[Self] for String {
+    @inline
     func eq(self: Self, other: Self) bool {
         return self.as_bytes() == other.as_bytes();
     }
 }
 
 instance hash.Hash for String {
+    @inline
     func hash[H: hash.Hasher](self: Self, state: *H) {
         self.as_bytes().hash(state);
     }

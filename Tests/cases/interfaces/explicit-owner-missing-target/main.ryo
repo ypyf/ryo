@@ -1,0 +1,15 @@
+type Read interface { read(self) i32; }
+type Counter struct {}
+
+instance Read for Counter {
+    func read(self: Self) i32 { return 1; }
+}
+
+test "an explicit interface owner checks its target type" {
+    Read(missing.Type).read(Counter{});
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "unresolved module `missing`"
+// DIAGNOSTIC-COUNT: 1

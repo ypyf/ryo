@@ -9,7 +9,7 @@ pub type Path struct {
         return Self{value: string.String.from_slice(bytes)};
     }
 
-    @inline(always)
+    @inline
     pub func as_bytes(self: Self) []const u8 {
         return self.value.as_bytes();
     }
@@ -80,7 +80,7 @@ func join_bytes(left: []const u8, right: []const u8) string.String uses {mem.All
     return string.String.from_slices(left, "/", right);
 }
 
-@inline(always)
+@inline
 func is_separator(byte: u8) bool {
     return byte == u8('/') || byte == u8('\\');
 }

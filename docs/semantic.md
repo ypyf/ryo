@@ -239,9 +239,11 @@ At module scope, every reached condition must evaluate to a compile-time
 Selected imports and declarations belong to the enclosing
 source file and module under the ordinary import and visibility rules. Selected
 imports alone cause module loading. Nested conditional declarations follow the
-same rules. Constants used by a condition must become available independently
-of that condition's own selection. An unresolved or cyclic selection dependency
-is a compilation error.
+same rules. Only the dependencies needed to decide a condition must be
+available independently of that condition's own selection. These include
+alias targets for type comparisons and field types for layout queries.
+An unresolved or cyclic selection dependency is a compilation error.
+Other declarations may use selected imports and are checked after selection.
 
 In a function, a condition that depends on runtime values must have type
 `bool` and retains ordinary control flow. Both alternatives are checked.

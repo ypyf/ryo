@@ -49,6 +49,7 @@ pub type KqueueDriver struct {
         return Self{queue: queue};
     }
 
+    @inline
     pub func close(self: *Self) {
         if self.queue >= 0 { close(self.queue); }
         self.queue = -1;
@@ -129,6 +130,7 @@ instance driver.Driver for KqueueDriver {
         return written;
     }
 
+    @inline
     func wake(self: *Self) {
         let wake_event = Kevent{
             ident: ffi.c_uintptr_t(wake_ident), filter: evfilt_user,

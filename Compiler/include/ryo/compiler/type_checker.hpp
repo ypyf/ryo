@@ -373,6 +373,28 @@ private:
     };
     FunctionAttributes check_function_attributes(const FuncDecl &function, std::size_t file);
     void collect_declarations();
+    void index_declarations();
+    void index_parameters();
+    void index_method_parameters(
+        const InterfaceMethod &method, const void *owner, std::size_t file);
+    void prepare_query_signatures(const Expr &node, std::size_t file);
+    GenericParameter::Kind classify_parameter(
+        const HIRType &type, std::unordered_set<SymbolId> &active);
+    GenericParameter::Kind classify_bound(const std::vector<TypeId> &bound);
+    void bind_bound(GenericParameter &parameter, const std::vector<TypeId> &terms);
+    TypeId member_type_id(const TypeDecl &owner, const TypeExpr &syntax);
+    const HIRType &member_type(const TypeDecl &owner, const TypeExpr &syntax);
+    void define_type(const TypeDecl *source, std::size_t file);
+    struct ConditionBindings {
+        std::unordered_set<const void *> bound_parameters;
+        std::unordered_set<const void *> active_parameters;
+        std::unordered_set<const TypeDecl *> active_types;
+    };
+    std::optional<ConditionBindings> condition_bindings_;
+    void bind_condition_parameters(const void *source, std::size_t file,
+        const std::vector<std::optional<ConstraintExpr>> &constraints);
+    void bind_condition_type(const TypeDecl &source);
+    void bind_condition_layout(TypeId type);
     void validate_imports();
     void validate_declarations();
     void validate_type_cycles();

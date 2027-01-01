@@ -22,6 +22,25 @@ if sys.target.os == "linux" {
 At module scope, each reached condition must be a compile-time `bool`.
 Only the selected platform implementation supplies declarations.
 
+A selected import is visible throughout its source file. For example, a
+field can use the platform type directly, even above the conditional import.
+
+```ryo
+import "std/sys";
+
+type Resource struct { handle: platform.Handle, }
+
+if sys.target.os == "windows" {
+    import "windows" as platform;
+} else {
+    import "posix" as platform;
+}
+```
+
+Here the choice depends only on `sys.target.os`. A separate condition can
+query `sizeof(Resource)` once the import is available. Using that query to
+choose the import itself would create a circular dependency.
+
 In a function, constant and runtime conditions can occur in the same chain.
 
 ```ryo

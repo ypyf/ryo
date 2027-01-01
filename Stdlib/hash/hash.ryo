@@ -10,14 +10,14 @@ pub type Hash interface {
 pub type DefaultHasher struct {
     state: u64,
 
-    @inline(always)
+    @inline
     pub func new() Self {
         return Self{state: 0x9e3779b97f4a7c15};
     }
 }
 
 instance Hasher for DefaultHasher {
-    @inline(always)
+    @inline
     func finish(self: *const Self) u64 {
         return self.state;
     }
@@ -44,18 +44,21 @@ instance Hash for bool {
 }
 
 instance Hash for i8 {
+    @inline
     func hash[H: Hasher](self: Self, state: *H) {
         state.write(&[_]u8{u8(self)});
     }
 }
 
 instance Hash for u8 {
+    @inline
     func hash[H: Hasher](self: Self, state: *H) {
         state.write(&[_]u8{self});
     }
 }
 
 instance Hash for i16 {
+    @inline
     func hash[H: Hasher](self: Self, state: *H) {
         let bits = u16(self);
         state.write(&[_]u8{u8(bits), u8(bits >> 8)});
@@ -63,6 +66,7 @@ instance Hash for i16 {
 }
 
 instance Hash for u16 {
+    @inline
     func hash[H: Hasher](self: Self, state: *H) {
         let bits = self;
         state.write(&[_]u8{u8(bits), u8(bits >> 8)});
@@ -70,6 +74,7 @@ instance Hash for u16 {
 }
 
 instance Hash for i32 {
+    @inline
     func hash[H: Hasher](self: Self, state: *H) {
         let bits = u32(self);
         state.write(&[_]u8{
@@ -79,6 +84,7 @@ instance Hash for i32 {
 }
 
 instance Hash for u32 {
+    @inline
     func hash[H: Hasher](self: Self, state: *H) {
         let bits = self;
         state.write(&[_]u8{
@@ -88,6 +94,7 @@ instance Hash for u32 {
 }
 
 instance Hash for i64 {
+    @inline
     func hash[H: Hasher](self: Self, state: *H) {
         let bits = u64(self);
         state.write(&[_]u8{
@@ -98,6 +105,7 @@ instance Hash for i64 {
 }
 
 instance Hash for u64 {
+    @inline
     func hash[H: Hasher](self: Self, state: *H) {
         let bits = self;
         state.write(&[_]u8{

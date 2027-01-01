@@ -23,7 +23,7 @@ pub type HashMap[K: hash.Hash, V] struct {
     length: usize,
     cap: usize,
 
-    @inline(always)
+    @inline
     pub func new() Self {
         return Self{
             entries: nil,
@@ -66,10 +66,12 @@ pub type HashMap[K: hash.Hash, V] struct {
         return usize(hasher.finish());
     }
 
+    @inline
     func fingerprint(hash_value: usize) u8 {
         return u8((hash_value >> (sizeof(usize) * 8 - 7)) + 2);
     }
 
+    @inline
     func load_limit(capacity: usize) usize {
         return capacity - capacity / 4;
     }
@@ -118,6 +120,7 @@ pub type HashMap[K: hash.Hash, V] struct {
         return (self.cap, false, fingerprint);
     }
 
+    @inline
     func find_slot(self: Self, key: K) (usize, bool, u8) {
         return HashMap.find_slot_hashed(self, key, HashMap[K, V].hash_key(key));
     }

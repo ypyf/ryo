@@ -9,7 +9,7 @@ pub type Vec[T] struct {
     length: usize,
     cap: usize,
 
-    @inline(always)
+    @inline
     pub func new() Self {
         return Self{data: nil, length: 0, cap: 0};
     }
@@ -40,8 +40,7 @@ pub type Vec[T] struct {
         return Self{data: buffer.ptr, length: total, cap: total};
     }
 
-    pub func repeat(items: []const T, count: usize) Self
-        uses {mem.Alloc, Failure[mem.AllocationError]} {
+    pub func repeat(items: []const T, count: usize) Self uses {mem.Alloc, Failure[mem.AllocationError]} {
         if items.len == 0 || count == 0 {
             return Self{data: nil, length: 0, cap: 0};
         }
@@ -86,7 +85,8 @@ pub type Vec[T] struct {
         return []T(self.data, self.length);
     }
 
-    func ensure_capacity_and_append(self: *Self, required: usize, appended: []const T) uses {mem.Alloc, Failure[mem.AllocationError]} {
+    func ensure_capacity_and_append(self: *Self, required: usize, appended: []const T)
+        uses {mem.Alloc, Failure[mem.AllocationError]} {
         if required <= self.cap {
             if appended.len > 0 {
                 let storage = []T(self.data, self.cap);
@@ -162,6 +162,7 @@ pub type Vec[T] struct {
         self.length = 0;
     }
 
+    @inline
     pub func clone(self: Self) Self uses {mem.Alloc, Failure[mem.AllocationError]} {
         return Vec[T].from_slice(self.as_slice());
     }

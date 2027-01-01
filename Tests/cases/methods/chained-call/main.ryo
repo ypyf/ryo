@@ -1,0 +1,34 @@
+import "std/testing";
+import "std/option" as counter;
+
+type Counter struct {
+    value: i32,
+
+    func add(self: Self, n: i32) Self {
+        return Self{value: self.value + n};
+    }
+
+    func total(self: Self) i32 { return self.value; }
+
+    func after(self: Self, n: i32) i32 {
+        return self.add(n).total();
+    }
+}
+
+type Read interface { read(self) i32; }
+type Reader = Read;
+instance Read for Counter {
+    func read(self: Self) i32 { return self.value; }
+}
+
+test "chained calls resolve the receiver before interpreting an instance selector" {
+    // The local receiver also shadows a module alias.
+    let counter = Counter{value: 40};
+    let step: i32 = 2;
+    testing.expect_eq(42, counter.after(step));
+    testing.expect_eq(42, counter.add(step).total());
+    testing.expect_eq(42, Reader(Counter).read(counter.add(step)));
+}
+
+// RUN: test --opt-level=0
+// RUN: test --opt-level=3

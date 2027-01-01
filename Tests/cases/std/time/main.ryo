@@ -111,10 +111,7 @@ test "durations convert units and use checked arithmetic" {
     case Some(value): testing.expect_eq(time.Duration.from_millis(2001), value);
     case None: testing.expect(false);
     }
-    switch duration.checked_sub(time.Duration.from_secs(3)) {
-    case Some(_): testing.expect(false);
-    case None: {}
-    }
+    testing.expect(duration.checked_sub(time.Duration.from_secs(3)).is_none());
 }
 
 test "instant and timestamp arithmetic rejects reverse or overflowing ranges" {
@@ -124,10 +121,8 @@ test "instant and timestamp arithmetic rejects reverse or overflowing ranges" {
     case Some(value): testing.expect_eq(time.Duration.from_nanos(10), value);
     case None: testing.expect(false);
     }
-    switch first.checked_duration_since(second) {
-    case Some(_): testing.expect(false);
-    case None: {}
-    }
+    testing.expect(first.checked_duration_since(second).is_none());
+
     let zero_instant_duration = first.duration_since(second);
     testing.expect_eq(0, zero_instant_duration.as_nanos());
     switch first.checked_add(time.Duration.from_nanos(20)) {
@@ -142,10 +137,8 @@ test "instant and timestamp arithmetic rejects reverse or overflowing ranges" {
     case Some(value): testing.expect_eq(time.Duration.from_nanos(10), value);
     case None: testing.expect(false);
     }
-    switch before_epoch.checked_duration_since(after_epoch) {
-    case Some(_): testing.expect(false);
-    case None: {}
-    }
+    testing.expect(before_epoch.checked_duration_since(after_epoch).is_none());
+
     let zero_timestamp_duration = before_epoch.duration_since(after_epoch);
     testing.expect_eq(0, zero_timestamp_duration.as_nanos());
     testing.expect_eq(5, after_epoch.as_unix_nanos());

@@ -369,6 +369,7 @@ std::optional<ConstantExpression> TypeChecker::resolve_const_binding(const VarRe
     const auto *saved_parameters = std::exchange(constant_parameters_, nullptr);
     auto saved_scopes = std::move(scopes_);
     scopes_.clear();
+    const auto checkpoint = diagnostics_.checkpoint();
     auto value = check_const_binding(*binding.declaration->expression,
         binding.declaration->declared_type, binding.file_index, { });
     scopes_ = std::move(saved_scopes);
@@ -378,6 +379,8 @@ std::optional<ConstantExpression> TypeChecker::resolve_const_binding(const VarRe
     current_file_ = saved_file;
     executing_constant_ = saved_execution;
     active_constants_.erase(binding.declaration);
+    if (condition_bindings_ && diagnostics_.changed_since(checkpoint))
+        return std::nullopt;
     constant_values_.emplace(binding.declaration, value);
     return value;
 }

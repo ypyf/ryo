@@ -80,7 +80,7 @@ pub func timsort[T](items: []T, less: func (T, T) bool)
     }
 }
 
-pub func stable_sort[T](items: []T, less: func (T, T) bool)
-    uses {mem.Alloc, Failure[mem.AllocationError]} {
+@inline
+pub func stable_sort[T](items: []T, less: func (T, T) bool) uses {mem.Alloc, Failure[mem.AllocationError]} {
     timsort(items, less);
 }

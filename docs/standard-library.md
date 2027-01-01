@@ -106,18 +106,23 @@ allocator for allocation and release and must not use the value after `drop`.
 
 ## `std/result`
 
-This module exports `Result[T, E]`, an ordinary generic enum representing a
-successful value or an error:
+`Result[T, E]` is a generic enum that holds either a successful value or an
+error.
 
 ```ryo
 pub type Result[T, E] enum {
     Ok(T),
     Err(E),
+
+    pub func is_ok(self: Self) bool;
+    pub func is_err(self: Self) bool;
 }
 ```
 
-The `Ok` and `Err` variants represent successful values and errors,
-respectively, and follow the ordinary generic enum semantics.
+`is_ok()` returns `true` only for `Ok(value)`. `is_err()` returns `true` only
+for `Err(err)`. Both methods inspect the variant without comparing the
+payload. For example, `Ok(0)` and `Err(0)` give opposite answers even when
+both payloads have the same type.
 
 ## `std/effects`
 
@@ -160,19 +165,22 @@ slices, fixed arrays, `String`, `Vec[T]`, and `HashMap[K, V]`.
 
 ## `std/option`
 
-This module exports `Option[T]`, an enum representing a value that may be
-absent:
+`Option[T]` represents a value that may be absent.
 
 ```ryo
 pub type Option[T] enum {
     Some(T),
     None,
+
+    pub func is_some(self: Self) bool;
+    pub func is_none(self: Self) bool;
 }
 ```
 
-The declaration is `option.Option`; its variants are
-`option.Option.Some(value)` and `option.Option.None`. Programs may declare a
-separate type with another name, but that type is not the standard `Option`.
+With `import "std/option";`, the variants are `option.Option.Some(value)` and
+`option.Option.None`. `is_some()` returns `true` for every `Some(value)`,
+including `Some(false)` and `Some(0)`. `is_none()` returns `true` only for
+`None`. Use `if value case option.Option.Some(item)` to access the payload.
 
 ## `std/unicode`
 
@@ -996,7 +1004,6 @@ pub type Process effect {
     pub spawn(config: ProcessConfig) ProcessHandle;
     pub wait(handle: ProcessHandle) ExitStatus;
     pub try_wait(handle: ProcessHandle) Option[ExitStatus];
-    pub suspend wait_with_output(handle: ProcessHandle) Output;
     pub kill(handle: ProcessHandle);
     pub detach(handle: ProcessHandle);
     pub exit(code: i32) noreturn;
@@ -1018,7 +1025,8 @@ pub type Command struct {
     pub func spawn(self: *Self) Child uses {Process};
     pub func status(self: *Self) ExitStatus uses {Process};
     pub func output(self: *Self) Output
-        uses {Process, mem.Alloc, effects.Failure[ProcessError], effects.Failure[mem.AllocationError]};
+        uses {Process, mem.Alloc, effects.Failure[ProcessError], effects.Failure[io.IoError],
+            effects.Failure[mem.AllocationError]};
 }
 
 pub type Child struct {
@@ -1027,7 +1035,8 @@ pub type Child struct {
     pub func wait(self: *Self) ExitStatus uses {Process};
     pub func try_wait(self: *Self) Option[ExitStatus] uses {Process};
     pub func wait_with_output(self: *Self) Output
-        uses {Process, mem.Alloc, effects.Failure[ProcessError], effects.Failure[mem.AllocationError]};
+        uses {Process, mem.Alloc, effects.Failure[ProcessError], effects.Failure[io.IoError],
+            effects.Failure[mem.AllocationError]};
     pub func kill(self: *Self) uses {Process};
     pub func detach(self: *Self) uses {Process};
     pub func stdin(self: *Self) *Pipe;
@@ -1066,19 +1075,18 @@ running. A nonzero exit code is ordinary process data and does not become a
 `Failure[ProcessError]`. Operating-system failures are mapped by `OsProcess` to
 `Failure[ProcessError]`. The POSIX and Windows backends support inherited,
 null-device, and manually consumed `Piped` standard streams on Linux, macOS,
-and Windows. `std/process/process.ryo` calls the selected platform module
-directly and uses its result types without a second result layer.
-`Process.wait_with_output` is a
-suspending typed operation for draining a child whose output streams are pipes.
-The operating-system provider drains both native streams concurrently until
-EOF, waits for process termination, converts its private task result into
-`Output`, and resumes the operation. `Command.output` forces stdin to the null
-device and stdout and stderr to pipes, then delegates through
-`Child.wait_with_output`. Concurrent draining prevents a child that writes
-heavily to both streams from deadlocking on a full pipe. POSIX `detach` starts a
-background reaper so a detached child does not remain a zombie, and Windows
-uses a background wait thread. Other targets fail compilation through the
-module's conditional platform branch.
+and Windows. Each backend supplies its own null device. Windows quotes
+arguments according to the Microsoft C runtime rules, including empty
+arguments and backslashes before quotes. The platform backend owns temporary
+buffers and pipe handles until a successful spawn transfers the parent
+endpoints to the child object.
+
+`Command.output` forces stdin to the null device and stdout and stderr to
+pipes, then calls `Child.wait_with_output`. This method polls both streams
+and the process synchronously so a full pipe cannot block the child while
+the parent waits for exit. POSIX `detach` starts a background reaper.
+Windows `detach` releases the process handle without waiting.
+Other targets fail compilation through the module's conditional platform branch.
 
 ## `std/path`
 

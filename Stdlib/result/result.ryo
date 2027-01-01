@@ -1,4 +1,17 @@
 pub type Result[T, E] enum {
     Ok(T),
     Err(E),
+
+    @inline
+    pub func is_ok(self: Self) bool {
+        if self case Self.Ok(_) {
+            return true;
+        }
+        return false;
+    }
+
+    @inline
+    pub func is_err(self: Self) bool {
+        return !self.is_ok();
+    }
 }

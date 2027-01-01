@@ -1,2 +1,4 @@
+pub type Handle = i32;
+
 if true { const enabled = true; }
 if enabled { pub func value() i32 { return 29; } }

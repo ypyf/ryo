@@ -1,15 +1,33 @@
+import "std/ffi";
+import "std/fs";
 import "std/io";
 import "std/mem";
+import "std/sys";
 import "std/testing";
-import { Failure } from "std/effects";
+
+if sys.target.os == "windows" {
+    import "std/io/platform/windows" as platform;
+} else {
+    import "std/io/platform/posix" as platform;
+}
 
 func check_buffered_writer() bool {
     return {
-        writer := io.BufferedWriter.new(io.FileHandle.from_raw(1), 8);
+        let path: []const u8 = ".ryo-buffered-test\0";
+        var code: ffi.c_int = 0;
+        let raw = platform.open(ptr_cast[*const ffi.c_char](path.ptr), io.FileMode.Write, &code);
+        if raw == platform.invalid_handle() { return false; }
+        defer fs.remove(path[..path.len - 1]);
+        defer platform.close(raw, &code);
+        writer := io.BufferedWriter.new(io.FileHandle.from_raw(raw), 8);
+        defer writer.drop();
         writer.write("buffered");
         writer.flush();
-        writer.drop();
-        true;
+        input := io.File.open(path[..path.len - 1], io.FileMode.Read);
+        defer input.close();
+        var bytes: [8]u8;
+        let count = io.Reader.read(bytes[..]) |> input;
+        count == 8 && bytes == "buffered";
     } |> mem.HeapAlloc{} catch _ => false;
 }
 

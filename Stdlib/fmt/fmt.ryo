@@ -32,31 +32,38 @@ pub const default_format_spec = FormatSpec {
 pub type Formatter struct {
     spec: FormatSpec,
 
+    @inline
     pub func new() Self {
         return Self{spec: default_format_spec};
     }
 
+    @inline
     pub func width(self: *const Self) usize {
         return self.spec.width;
     }
 
+    @inline
     pub func alignment(self: *const Self) Alignment {
         return self.spec.alignment;
     }
 
+    @inline
     pub func fill(self: *const Self) u32 {
         if self.spec.zero_pad { return '0'; }
         return self.spec.fill;
     }
 
+    @inline
     pub func precision(self: *const Self) option.Option[usize] {
         return self.spec.precision;
     }
 
+    @inline
     pub func radix(self: *const Self) u8 {
         return self.spec.radix;
     }
 
+    @inline
     pub func zero_pad(self: *const Self) bool {
         return self.spec.zero_pad;
     }
@@ -200,6 +207,7 @@ func write_magnitude(f: *Formatter, value: u64, negative: bool) uses {io.Writer}
     write_integer(f, digits[index..64], negative);
 }
 
+@inline
 func write_unsigned(f: *Formatter, value: u64) uses {io.Writer} {
     write_magnitude(f, value, false);
 }
@@ -266,6 +274,7 @@ pub type Display interface {
 }
 
 instance Display for bool {
+    @inline
     func format(self: Self, f: *Formatter) uses {io.Writer} {
         if self {
             write_text(f, "true");
@@ -276,90 +285,105 @@ instance Display for bool {
 }
 
 instance Display for i8 {
+    @inline
     func format(self: Self, f: *Formatter) uses {io.Writer} {
         write_signed(f, i64(self));
     }
 }
 
 instance Display for i16 {
+    @inline
     func format(self: Self, f: *Formatter) uses {io.Writer} {
         write_signed(f, i64(self));
     }
 }
 
 instance Display for i32 {
+    @inline
     func format(self: Self, f: *Formatter) uses {io.Writer} {
         write_signed(f, i64(self));
     }
 }
 
 instance Display for i64 {
+    @inline
     func format(self: Self, f: *Formatter) uses {io.Writer} {
         write_signed(f, i64(self));
     }
 }
 
 instance Display for isize {
+    @inline
     func format(self: Self, f: *Formatter) uses {io.Writer} {
         write_signed(f, i64(self));
     }
 }
 
 instance Display for u8 {
+    @inline
     func format(self: Self, f: *Formatter) uses {io.Writer} {
         write_unsigned(f, u64(self));
     }
 }
 
 instance Display for u16 {
+    @inline
     func format(self: Self, f: *Formatter) uses {io.Writer} {
         write_unsigned(f, u64(self));
     }
 }
 
 instance Display for u32 {
+    @inline
     func format(self: Self, f: *Formatter) uses {io.Writer} {
         write_unsigned(f, u64(self));
     }
 }
 
 instance Display for u64 {
+    @inline
     func format(self: Self, f: *Formatter) uses {io.Writer} {
         write_unsigned(f, self);
     }
 }
 
 instance Display for usize {
+    @inline
     func format(self: Self, f: *Formatter) uses {io.Writer} {
         write_unsigned(f, u64(self));
     }
 }
 
 instance Display for f32 {
+    @inline
     func format(self: Self, f: *Formatter) uses {io.Writer} {
         write_float(f, self);
     }
 }
 
 instance Display for f64 {
+    @inline
     func format(self: Self, f: *Formatter) uses {io.Writer} {
         write_float(f, self);
     }
 }
 
 instance Display for f128 {
+    @inline
     func format(self: Self, f: *Formatter) uses {io.Writer} {
         write_float(f, self);
     }
 }
 
 instance Display for []const u8 {
+    @inline
     func format(self: Self, f: *Formatter) uses {io.Writer} {
         write_text(f, self);
     }
 }
 
 instance Display for []u8 {
+    @inline
     func format(self: Self, f: *Formatter) uses {io.Writer} {
         write_text(f, self);
     }
@@ -384,6 +408,7 @@ instance[T: Display, N: usize] Display for [N]T {
 }
 
 instance Display for String {
+    @inline
     func format(self: Self, f: *Formatter) uses {io.Writer} {
         write_text(f, self.as_bytes());
     }
@@ -642,17 +667,17 @@ pub func write[N: usize, T: Display](f: *Formatter, const template: [N]u8, args:
     io.Writer.write_all(spec.text[position..position + spec.trailing]);
 }
 
+@inline
 pub func format[N: usize, T: Display](const template: [N]u8, args: ...T) uses {io.Writer} {
-    var formatter = Formatter.new();
-    write(&formatter, template, ...args);
+    write(&Formatter.new(), template, ...args);
 }
 
+@inline
 pub func print[N: usize, T: Display](const template: [N]u8, args: ...T) uses {Failure[io.IoError]} {
-    var formatter = Formatter.new();
-    write(&formatter, template, ...args) |> io.Stdout{};
+    write(&Formatter.new(), template, ...args) |> io.Stdout{};
 }
 
+@inline
 pub func eprint[N: usize, T: Display](const template: [N]u8, args: ...T) uses {Failure[io.IoError]} {
-    var formatter = Formatter.new();
-    write(&formatter, template, ...args) |> io.Stderr{};
+    write(&Formatter.new(), template, ...args) |> io.Stderr{};
 }

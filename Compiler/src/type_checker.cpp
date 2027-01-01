@@ -500,13 +500,12 @@ CompileConditionResult TypeChecker::select_compile_conditions(
         = [this](HIRTypeTable &, const ConstantExpression &application) {
               return specialize_constant_application(application);
           };
-    collect_declarations();
+    // Only index names here. An ordinary declaration may depend on an import
+    // supplied by the very branch we are about to select.
+    condition_bindings_.emplace();
+    index_declarations();
     validate_imports();
-    bind_type_syntax();
-    // The declaration view may still refer to declarations in pending branches.
-    // Keep diagnostics from the provisional declaration view. The loader retries
-    // unresolved conditions as selected branches add declarations and imports.
-    // It publishes failures only when selection can no longer make progress.
+    index_parameters();
     CompileConditionResult result;
     result.diagnostics = diagnostics_.take();
     // Condition expressions are evaluated against a provisional declaration
@@ -594,16 +593,6 @@ TypeCheckResult TypeChecker::check(bool check_unsafe)
               return specialize_constant_application(application);
           };
     collect_declarations();
-    if (!globals_.empty()) {
-        global_initializer_.name = "__global_init";
-        global_initializer_.uses.emplace();
-        const auto id = static_cast<FunctionId>(symbols_.functions.size());
-        symbols_.functions.emplace(&global_initializer_, id);
-        symbols_.parameters.emplace(&global_initializer_, std::vector<SymbolId> { });
-        symbols_.scopes.emplace(
-            &global_initializer_, std::unordered_map<std::string, SymbolId> { });
-        facts_.global_initializer = id;
-    }
     validate_imports();
     if (!diagnostics_.empty())
         return TypeCheckResult { diagnostics_.take(), { } };
@@ -986,12 +975,17 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_value_syntax(con
             check_constant_type(resolved_type, file);
             return std::nullopt;
         }
-        if (representation_decl(*reference->declaration).kind != TypeDecl::Kind::Struct) {
+        const auto &representation = representation_decl(*reference->declaration);
+        if (representation.kind != TypeDecl::Kind::Struct) {
             report(file, "structure type not found: `" + expression.value + "`", expression.span);
             return std::nullopt;
         }
-        const HIRType &instance = resolved_type;
-        const auto type = type_table_.intern(instance);
+        const auto checkpoint = diagnostics_.checkpoint();
+        if (condition_bindings_)
+            bind_condition_type(representation);
+        if (diagnostics_.changed_since(checkpoint))
+            return std::nullopt;
+        const auto type = resolved_type_id(resolved_type);
         type_table_.complete_instances();
         const auto record = type_table_.records[type];
         if (expression.names.size() != expression.children.size()) {
@@ -1017,7 +1011,7 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_value_syntax(con
                 return std::nullopt;
             }
             if (field->is_private
-                && module_key(type_decl_file(*reference->declaration)) != module_key(file)) {
+                && module_key(type_decl_file(representation)) != module_key(file)) {
                 report(file, "private field cannot be initialized from another module",
                     expression.span);
                 return std::nullopt;
@@ -1099,6 +1093,8 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_value_syntax(con
         return VariantRef { resolved.enum_type, resolved.variant };
     };
     const auto enum_instance = [&](const Expr &syntax, const VariantRef &variant) {
+        if (condition_bindings_)
+            bind_condition_type(*variant.enum_declaration);
         auto type = builtin_type(variant.enum_declaration, variant.enum_declaration->name);
         if (syntax.kind == Expr::Kind::Selector && syntax.children.size() == 1) {
             if (const auto self = resolve_selector(syntax, file).self_enum)
@@ -1296,6 +1292,8 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_value_syntax(con
                 operand = bind_self(operand, type_of(*current_function_->owner_target()));
             check_constant_type(operand, file);
             result.type_operand = type_table_.intern(operand);
+            if (condition_bindings_)
+                bind_condition_layout(*result.type_operand);
             result.integer_type = ConstantIntegerType { 64, false, true };
             return binding_syntax_ ? result : TypeSubstitution(type_table_).constant(result);
         }
@@ -1932,6 +1930,17 @@ HIRType TypeChecker::resolve_type_syntax(const TypeExpr &syntax, std::size_t fil
             }
         }
     }
+    if (condition_bindings_ && type.kind == HIRType::Kind::Named) {
+        if (const auto *source = declaration_for(type)) {
+            if (source->kind == TypeDecl::Kind::Alias)
+                bind_condition_type(*source);
+            else if (!source->parameter_constraints.empty())
+                bind_condition_parameters(
+                    source, type_decl_file(*source), source->parameter_constraints);
+        } else if (!type.parameter && !type.effect_declaration) {
+            report(file, "unresolved type `" + type.name + "`", syntax.span);
+        }
+    }
     for (const auto &effect : syntax.function_effects) {
         const auto requirement = resolve_type_syntax(effect, file, parameters);
         if (!requirement.effect_declaration)
@@ -1949,6 +1958,67 @@ HIRType TypeChecker::resolve_type_syntax(const TypeExpr &syntax, std::size_t fil
     if (constant_depth_ && !binding_syntax_)
         type = TypeSubstitution(type_table_, effect_arguments_).apply(type);
     return type;
+}
+
+void TypeChecker::prepare_query_signatures(const Expr &node, std::size_t file)
+{
+    for (const auto &child : node.children)
+        prepare_query_signatures(*child, file);
+    if (node.kind != Expr::Kind::Call)
+        for (const auto &argument : node.generic_arguments)
+            if (argument.expression)
+                prepare_query_signatures(*argument.expression, file);
+
+    const auto prepare_signature
+        = [&](const auto &signature, std::size_t file, const FuncDecl *function) {
+              const auto saved_file = std::exchange(current_file_, file);
+              const auto *saved_function = std::exchange(current_function_, function);
+              if (condition_bindings_)
+                  bind_condition_parameters(&signature, file, signature.parameter_constraints);
+              const auto &scope = symbols_.scopes.at(&signature);
+              const auto prepare = [&](const auto &syntax) {
+                  if (facts_.checked_type_expressions.contains(&syntax))
+                      return;
+                  const auto checkpoint = diagnostics_.checkpoint();
+                  const auto type = resolve_type_syntax(syntax, file, scope);
+                  if (!diagnostics_.changed_since(checkpoint))
+                      facts_.checked_type_expressions.emplace(&syntax, type_table_.intern(type));
+              };
+              for (const auto &parameter : signature.parameters)
+                  prepare(parameter.type);
+              if (signature.return_type)
+                  prepare(*signature.return_type);
+              if (signature.uses)
+                  for (const auto &effect : *signature.uses)
+                      prepare(effect);
+              current_file_ = saved_file;
+              current_function_ = saved_function;
+          };
+    const auto prepare_operation = [&](const EffectRef &owner, const InterfaceMethod &operation) {
+        if (!condition_bindings_)
+            return;
+        if (!symbols_.scopes.contains(&operation))
+            index_method_parameters(operation, owner.declaration, owner.file_index);
+        bind_condition_parameters(
+            owner.declaration, owner.file_index, owner.declaration->parameter_constraints);
+        prepare_signature(operation, owner.file_index, nullptr);
+    };
+    // A function value needs its signature even when it is never called.
+    const FunctionRef *function = nullptr;
+    if (node.kind == Expr::Kind::Name && !is_local_name(node.value)) {
+        function = lookup_callee(node, file);
+        if (const auto found = imported_symbols_[file].find(node.value);
+            found != imported_symbols_[file].end())
+            if (const auto *operation = std::get_if<ImportedEffectOperation>(&found->second.target))
+                prepare_operation(operation->effect, *operation->operation);
+    } else if (node.kind == Expr::Kind::Selector) {
+        const auto &resolved = resolve_selector(node, file);
+        function = resolved.module_member.get<FunctionRef>();
+        if (resolved.operation)
+            prepare_operation(*resolved.owner_effect, *resolved.operation);
+    }
+    if (function)
+        prepare_signature(*function->declaration, function->file_index, function->declaration);
 }
 
 HIRType TypeChecker::resolve_typeof_expression(const Expr &expression, std::size_t file,
@@ -1994,47 +2064,10 @@ HIRType TypeChecker::resolve_typeof_expression(const Expr &expression, std::size
                 return constant_type(*value);
         }
     }
-    const auto prepare_signatures = [&](const Expr &node, const auto &self) -> void {
-        for (const auto &child : node.children)
-            self(*child, self);
-        if (node.kind != Expr::Kind::Call)
-            for (const auto &argument : node.generic_arguments)
-                if (argument.expression)
-                    self(*argument.expression, self);
-        if (node.kind != Expr::Kind::Call || node.children.empty())
-            return;
-        const auto &written_callee = *node.children.front();
-        const auto &callee = written_callee.kind == Expr::Kind::Bracket ? written_callee.reference()
-                                                                        : written_callee;
-        const FunctionRef *function = callee.kind == Expr::Kind::Name ? lookup_callee(callee, file)
-            : callee.kind == Expr::Kind::Selector
-            ? resolve_selector(callee, file).module_member.get<FunctionRef>()
-            : nullptr;
-        if (!function)
-            return;
-        const auto saved_file = std::exchange(current_file_, function->file_index);
-        const auto *saved_function = std::exchange(current_function_, function->declaration);
-        const auto &scope = symbols_.scopes.at(function->declaration);
-        for (const auto &parameter : function->declaration->parameters)
-            if (!facts_.checked_type_expressions.contains(&parameter.type))
-                facts_.checked_type_expressions.emplace(&parameter.type,
-                    type_table_.intern(
-                        resolve_type_syntax(parameter.type, function->file_index, scope)));
-        if (function->declaration->return_type
-            && !facts_.checked_type_expressions.contains(&*function->declaration->return_type))
-            facts_.checked_type_expressions.emplace(&*function->declaration->return_type,
-                type_table_.intern(resolve_type_syntax(
-                    *function->declaration->return_type, function->file_index, scope)));
-        if (function->declaration->uses)
-            for (const auto &effect : *function->declaration->uses)
-                if (!facts_.checked_type_expressions.contains(&effect))
-                    facts_.checked_type_expressions.emplace(&effect,
-                        type_table_.intern(
-                            resolve_type_syntax(effect, function->file_index, scope)));
-        current_file_ = saved_file;
-        current_function_ = saved_function;
-    };
-    prepare_signatures(expression, prepare_signatures);
+    const auto checkpoint = diagnostics_.checkpoint();
+    prepare_query_signatures(expression, file);
+    if (diagnostics_.changed_since(checkpoint))
+        return unit_type();
     if (auto type = infer_expression(expression))
         return *type;
     return unit_type();
@@ -2419,13 +2452,107 @@ std::size_t TypeChecker::function_parameter_offset(const FuncDecl &function) con
             ids, [&](SymbolId id) { return symbols_.generic_parameters.at(id).implicit; });
 }
 
-void TypeChecker::bind_type_syntax()
+void TypeChecker::bind_condition_parameters(const void *source, std::size_t file,
+    const std::vector<std::optional<ConstraintExpr>> &constraints)
 {
-    binding_syntax_ = true;
-    struct Reset {
-        bool &flag;
-        ~Reset() { flag = false; }
-    } reset { binding_syntax_ };
+    if (constraints.empty() || condition_bindings_->bound_parameters.contains(source))
+        return;
+    if (!condition_bindings_->active_parameters.insert(source).second) {
+        report(file, "cyclic generic parameter dependency");
+        return;
+    }
+    const auto checkpoint = diagnostics_.checkpoint();
+    const auto &ids = symbols_.parameters.at(source);
+    const auto &scope = symbols_.scopes.at(source);
+    for (std::size_t index = 0; index < constraints.size(); ++index)
+        if (constraints[index])
+            bind_bound(symbols_.generic_parameters.at(ids[index]),
+                resolve_constraint(*constraints[index], file, scope));
+    condition_bindings_->active_parameters.erase(source);
+    if (!diagnostics_.changed_since(checkpoint))
+        condition_bindings_->bound_parameters.insert(source);
+}
+
+void TypeChecker::bind_condition_type(const TypeDecl &source)
+{
+    const auto id = type_table_.intern(builtin_type(&source, source.name));
+    if (type_table_.records[id].definition_complete || core_primitive(source))
+        return;
+    const auto file = type_decl_file(source);
+    if (!condition_bindings_->active_types.insert(&source).second) {
+        report(file, "cyclic type dependency involving `" + source.name + "`", source.span);
+        return;
+    }
+    const auto checkpoint = diagnostics_.checkpoint();
+    const auto saved_file = std::exchange(current_file_, file);
+    const auto *saved_function = std::exchange(current_function_, nullptr);
+    auto saved_arguments = std::exchange(effect_arguments_, { });
+    const auto &scope = symbols_.scopes.at(&source);
+    const auto *saved_parameters = std::exchange(constant_parameters_, &scope);
+    bind_condition_parameters(&source, file, source.parameter_constraints);
+    if (!diagnostics_.changed_since(checkpoint))
+        define_type(&source, file);
+    constant_parameters_ = saved_parameters;
+    effect_arguments_ = std::move(saved_arguments);
+    current_function_ = saved_function;
+    current_file_ = saved_file;
+    condition_bindings_->active_types.erase(&source);
+}
+
+void TypeChecker::bind_condition_layout(TypeId type)
+{
+    // Follow by-value dependencies of the instantiated type. Pointer and
+    // slice layouts do not require the definition of their element type.
+    std::unordered_set<TypeId> visited;
+    const auto visit = [&](TypeId id, const auto &self) -> void {
+        if (!visited.insert(id).second)
+            return;
+        const auto &record = type_table_.records[id];
+        if (record.kind == HIRType::Kind::Array || record.kind == HIRType::Kind::Tuple) {
+            for (const auto &argument : record.arguments)
+                if (argument.is_type())
+                    self(argument.type_id(), self);
+            return;
+        }
+        const auto *source = declaration_for(record);
+        if (!source)
+            return;
+        bind_condition_type(*source);
+        type_table_.complete_instance(id);
+        if (record.underlying)
+            self(*record.underlying, self);
+        if (record.enum_underlying)
+            self(*record.enum_underlying, self);
+        for (const auto &field : record.fields)
+            self(field.type, self);
+        for (const auto &variant : record.variants)
+            if (variant.payload)
+                self(*variant.payload, self);
+    };
+    visit(type, visit);
+}
+
+void TypeChecker::index_method_parameters(
+    const InterfaceMethod &method, const void *owner, std::size_t file)
+{
+    auto scope = symbols_.scopes.at(owner);
+    auto &ids = symbols_.parameters[&method];
+    for (const auto &name : method.generic_parameters) {
+        const auto id = symbols_.next++;
+        if (!scope.emplace(name, id).second)
+            report(file, "interface method type parameter conflicts with an enclosing name",
+                method.span);
+        ids.push_back(id);
+        symbols_.generic_parameters.emplace(
+            id, GenericParameter { GenericParameter::Kind::Type, id, std::nullopt });
+    }
+    for (std::size_t index = 0; index < ids.size(); ++index)
+        symbols_.generic_parameters.at(ids[index]).variadic = method.generic_parameter_packs[index];
+    symbols_.scopes.emplace(&method, std::move(scope));
+}
+
+void TypeChecker::index_parameters()
+{
     for (std::size_t file = 0; file < files_.size(); ++file) {
         for (const auto &top : files_[file].declarations) {
             std::unordered_map<std::string, SymbolId> parameters;
@@ -2468,6 +2595,129 @@ void TypeChecker::bind_type_syntax()
             symbols_.scopes.emplace(source, parameters);
         }
     }
+}
+
+GenericParameter::Kind TypeChecker::classify_parameter(
+    const HIRType &type, std::unordered_set<SymbolId> &active)
+{
+    if (type_table_.is_byte_array(type_table_.intern(type)))
+        return GenericParameter::Kind::String;
+    const auto *declaration = declaration_for(type);
+    if (!declaration || !active.insert(type.symbol).second)
+        return GenericParameter::Kind::Type;
+    if (declaration->kind == TypeDecl::Kind::Alias && declaration->underlying) {
+        if (declaration->underlying->terms.size() != 1)
+            return GenericParameter::Kind::Type;
+        auto target = resolve_type_syntax(*declaration->underlying, type_decl_file(*declaration),
+            symbols_.scopes.at(declaration));
+        target = TypeSubstitution(type_table_, symbols_.parameters.at(declaration), type.arguments)
+                     .apply(target);
+        return classify_parameter(target, active);
+    }
+    const auto *primitive = core_primitive(*declaration);
+    if (primitive && primitive->boolean)
+        return GenericParameter::Kind::Boolean;
+    if (primitive && primitive->layout.scalar_signed.has_value())
+        return GenericParameter::Kind::Integer;
+    return GenericParameter::Kind::Type;
+}
+
+GenericParameter::Kind TypeChecker::classify_bound(const std::vector<TypeId> &bound)
+{
+    if (bound.size() != 1)
+        return GenericParameter::Kind::Type;
+    std::unordered_set<SymbolId> active;
+    return classify_parameter(type_table_.records[bound.front()], active);
+}
+
+void TypeChecker::bind_bound(GenericParameter &parameter, const std::vector<TypeId> &terms)
+{
+    parameter.kind = classify_bound(terms);
+    if (parameter.kind == GenericParameter::Kind::Type) {
+        parameter.constant_type.reset();
+        set_bounds(parameter.symbol, terms);
+    } else {
+        symbols_.bounds.erase(parameter.symbol);
+        parameter.constant_type = terms.front();
+    }
+}
+
+TypeId TypeChecker::member_type_id(const TypeDecl &owner, const TypeExpr &syntax)
+{
+    if (!condition_bindings_)
+        return facts_.checked_type_expressions.at(&syntax);
+    return type_table_.intern(
+        resolve_type_syntax(syntax, type_decl_file(owner), symbols_.scopes.at(&owner)));
+}
+
+const HIRType &TypeChecker::member_type(const TypeDecl &owner, const TypeExpr &syntax)
+{
+    return type_table_.records[member_type_id(owner, syntax)];
+}
+
+void TypeChecker::define_type(const TypeDecl *source, std::size_t file)
+{
+    const auto checkpoint = diagnostics_.checkpoint();
+    const auto &declaration_parameters = symbols_.scopes.at(source);
+    const auto id = type_table_.intern(builtin_type(source, source->name));
+    auto type = type_table_.records[id];
+    type.declaration_kind = source->kind;
+    type.c_layout = source->c_layout;
+    for (const auto id : symbols_.parameters.at(source))
+        type.parameters.push_back(symbols_.generic_parameters.at(id));
+    symbols_.append_bounds(type.constraints, type.parameters, type_table_);
+    if (source->underlying && source->underlying->terms.size() == 1) {
+        const auto underlying = member_type_id(*source, source->underlying->terms.front());
+        if (source->kind == TypeDecl::Kind::Enum)
+            type.enum_underlying = underlying;
+        else
+            type.underlying = underlying;
+    }
+    if (declaration_alignments_.contains(source))
+        type.declared_alignment = declaration_alignments_.at(source);
+    else if (source->alignment) {
+        type.declared_alignment
+            = alignment_value(source->alignment, file, declaration_parameters, source->span);
+        type.declared_alignment_expression = alignment_expression(
+            resolve_constant_syntax(*source->alignment, file, declaration_parameters));
+    }
+    for (const auto &field : source->fields)
+        type.fields.push_back(
+            { 0, field.name, member_type_id(*source, field.type), field.is_private,
+                field_alignments_.contains(&field) ? field_alignments_.at(&field)
+                    : field.alignment
+                    ? alignment_value(field.alignment, file, declaration_parameters, field.span)
+                    : std::nullopt,
+                field.alignment ? alignment_expression(resolve_constant_syntax(
+                                      *field.alignment, file, declaration_parameters))
+                                : nullptr,
+                field.span });
+    for (const auto &variant : source->variants) {
+        HIRVariant lowered { 0, variant.name,
+            variant.payload ? std::optional<TypeId> { member_type_id(*source, *variant.payload) }
+                            : std::nullopt,
+            std::nullopt, variant.span };
+        if (const auto found = facts_.enum_variant_values.find(&variant);
+            found != facts_.enum_variant_values.end())
+            lowered.value = found->second;
+        type.variants.push_back(std::move(lowered));
+    }
+    // A failed dependency may resolve in a later round. Never publish a
+    // recovery type as a definition for another condition.
+    if (diagnostics_.changed_since(checkpoint))
+        return;
+    type.definition_complete = true;
+    type_table_.define(std::move(type));
+}
+
+void TypeChecker::bind_type_syntax()
+{
+    binding_syntax_ = true;
+    struct Reset {
+        bool &flag;
+        ~Reset() { flag = false; }
+    } reset { binding_syntax_ };
+    index_parameters();
     for (std::size_t file = 0; file < files_.size(); ++file) {
         for (const auto &top : files_[file].declarations) {
             const auto *function = std::get_if<FuncDecl>(&top.value);
@@ -2502,67 +2752,10 @@ void TypeChecker::bind_type_syntax()
                 continue;
             const void *declaration = effect ? static_cast<const void *>(effect) : type;
             const auto &operations = effect ? effect->operations : type->interface_methods;
-            const auto &type_scope = symbols_.scopes.at(declaration);
-            for (const auto &method : operations) {
-                auto scope = type_scope;
-                auto &ids = symbols_.parameters[&method];
-                for (const auto &name : method.generic_parameters) {
-                    const auto id = symbols_.next++;
-                    if (!scope.emplace(name, id).second)
-                        report(file.file_index,
-                            "interface method type parameter conflicts with an enclosing name",
-                            method.span);
-                    ids.push_back(id);
-                    symbols_.generic_parameters.emplace(
-                        id, GenericParameter { GenericParameter::Kind::Type, id, std::nullopt });
-                }
-                for (std::size_t index = 0; index < ids.size(); ++index)
-                    symbols_.generic_parameters.at(ids[index]).variadic
-                        = method.generic_parameter_packs[index];
-                symbols_.scopes.emplace(&method, std::move(scope));
-            }
+            for (const auto &method : operations)
+                index_method_parameters(method, declaration, file.file_index);
         }
     }
-    const auto classify = [&](const HIRType &type, std::unordered_set<SymbolId> &active,
-                              const auto &self) -> GenericParameter::Kind {
-        if (type_table_.is_byte_array(type_table_.intern(type)))
-            return GenericParameter::Kind::String;
-        const auto *declaration = declaration_for(type);
-        if (!declaration || !active.insert(type.symbol).second)
-            return GenericParameter::Kind::Type;
-        if (declaration->kind == TypeDecl::Kind::Alias && declaration->underlying) {
-            if (declaration->underlying->terms.size() != 1)
-                return GenericParameter::Kind::Type;
-            auto target = resolve_type_syntax(*declaration->underlying,
-                type_decl_file(*declaration), symbols_.scopes.at(declaration));
-            target
-                = TypeSubstitution(type_table_, symbols_.parameters.at(declaration), type.arguments)
-                      .apply(target);
-            return self(std::move(target), active, self);
-        }
-        const auto *primitive = core_primitive(*declaration);
-        if (primitive && primitive->boolean)
-            return GenericParameter::Kind::Boolean;
-        if (primitive && primitive->layout.scalar_signed.has_value())
-            return GenericParameter::Kind::Integer;
-        return GenericParameter::Kind::Type;
-    };
-    const auto classify_bound = [&](const std::vector<TypeId> &bound) {
-        if (bound.size() != 1)
-            return GenericParameter::Kind::Type;
-        std::unordered_set<SymbolId> active;
-        return classify(type_table_.records[bound.front()], active, classify);
-    };
-    const auto bind_bound = [&](GenericParameter &parameter, const std::vector<TypeId> &terms) {
-        parameter.kind = classify_bound(terms);
-        if (parameter.kind == GenericParameter::Kind::Type) {
-            parameter.constant_type.reset();
-            set_bounds(parameter.symbol, terms);
-        } else {
-            symbols_.bounds.erase(parameter.symbol);
-            parameter.constant_type = terms.front();
-        }
-    };
     // A method's parameter IDs start with the enclosing type's parameters.
     // Its constraint list describes only the parameters declared by the method.
     const auto declared_parameters = [&](const auto &declaration) {
@@ -3082,56 +3275,7 @@ void TypeChecker::bind_type_syntax()
             const auto *source = std::get_if<TypeDecl>(&top.value);
             if (source == nullptr)
                 continue;
-            std::unordered_map<std::string, SymbolId> declaration_parameters;
-            const auto &declaration_ids = symbols_.parameters.at(source);
-            for (std::size_t index = 0; index < source->parameters.size(); ++index)
-                declaration_parameters.emplace(source->parameters[index], declaration_ids[index]);
-            const auto id = type_table_.intern(builtin_type(source, source->name));
-            auto type = type_table_.records[id];
-            type.declaration_kind = source->kind;
-            type.c_layout = source->c_layout;
-            for (const auto id : symbols_.parameters.at(source))
-                type.parameters.push_back(symbols_.generic_parameters.at(id));
-            symbols_.append_bounds(type.constraints, type.parameters, type_table_);
-            if (source->underlying && source->underlying->terms.size() == 1) {
-                const auto underlying = facts_.checked_type_expressions.at(&*source->underlying);
-                if (source->kind == TypeDecl::Kind::Enum)
-                    type.enum_underlying = underlying;
-                else
-                    type.underlying = underlying;
-            }
-            if (declaration_alignments_.contains(source))
-                type.declared_alignment = declaration_alignments_.at(source);
-            else if (source->alignment) {
-                type.declared_alignment = alignment_value(
-                    source->alignment, file.file_index, declaration_parameters, source->span);
-                type.declared_alignment_expression = alignment_expression(resolve_constant_syntax(
-                    *source->alignment, file.file_index, declaration_parameters));
-            }
-            for (const auto &field : source->fields)
-                type.fields.push_back({ 0, field.name,
-                    facts_.checked_type_expressions.at(&field.type), field.is_private,
-                    field_alignments_.contains(&field) ? field_alignments_.at(&field)
-                        : field.alignment ? alignment_value(field.alignment, file.file_index,
-                                                declaration_parameters, field.span)
-                                          : std::nullopt,
-                    field.alignment ? alignment_expression(resolve_constant_syntax(*field.alignment,
-                                          file.file_index, declaration_parameters))
-                                    : nullptr,
-                    field.span });
-            for (const auto &variant : source->variants) {
-                HIRVariant lowered { 0, variant.name,
-                    variant.payload ? std::optional<TypeId> { facts_.checked_type_expressions.at(
-                                          &*variant.payload) }
-                                    : std::nullopt,
-                    std::nullopt, variant.span };
-                if (const auto found = facts_.enum_variant_values.find(&variant);
-                    found != facts_.enum_variant_values.end())
-                    lowered.value = found->second;
-                type.variants.push_back(std::move(lowered));
-            }
-            type.definition_complete = true;
-            type_table_.define(std::move(type));
+            define_type(source, file.file_index);
         }
     }
     // Resolve aliases before interpreting direct interface annotations as constraints.
@@ -3159,7 +3303,7 @@ void TypeChecker::bind_type_syntax()
                     std::unordered_set<SymbolId> active;
                     GenericParameter generic;
                     const auto declared_type = type_of(parameter.type);
-                    generic.kind = classify(resolve_alias(declared_type), active, classify);
+                    generic.kind = classify_parameter(resolve_alias(declared_type), active);
                     if (generic.kind == GenericParameter::Kind::Type) {
                         report(file.file_index,
                             "const parameter requires an integer, bool, or fixed byte-array type",
@@ -3994,6 +4138,11 @@ void TypeChecker::collect_declarations()
             symbols_.inline_policies.emplace(
                 &std::get<FuncDecl>(file.declarations[position].value), policy);
     }
+    index_declarations();
+}
+
+void TypeChecker::index_declarations()
+{
     for (std::size_t file_index = 0; file_index < files_.size(); ++file_index) {
         for (const auto &top : files_[file_index].declarations) {
             if (const auto *binding = std::get_if<VarDecl>(&top.value)) {
@@ -4044,6 +4193,10 @@ void TypeChecker::collect_declarations()
             const auto *function = std::get_if<FuncDecl>(&top.value);
             if (function == nullptr)
                 continue;
+            if (condition_bindings_ && !test_mode_
+                && std::ranges::any_of(function->attributes,
+                    [](const auto &attribute) { return attribute.name == "test"; }))
+                continue;
             const auto id = static_cast<FunctionId>(symbols_.functions.size());
             symbols_.functions.emplace(function, id);
             function_sources_.emplace(id, FunctionRef { function, file_index });
@@ -4060,6 +4213,16 @@ void TypeChecker::collect_declarations()
                 }
             }
         }
+    }
+    if (!globals_.empty()) {
+        global_initializer_.name = "__global_init";
+        global_initializer_.uses.emplace();
+        const auto id = static_cast<FunctionId>(symbols_.functions.size());
+        symbols_.functions.emplace(&global_initializer_, id);
+        symbols_.parameters.emplace(&global_initializer_, std::vector<SymbolId> { });
+        symbols_.scopes.emplace(
+            &global_initializer_, std::unordered_map<std::string, SymbolId> { });
+        facts_.global_initializer = id;
     }
 }
 
@@ -5049,7 +5212,16 @@ void TypeChecker::validate_type(const HIRType &type, std::size_t file_index,
         if (!seen.insert(current).second) {
             break;
         }
-        const auto *found = declaration_for(type_of(*current->underlying));
+        // Import indexing can look up enum variants before type binding.
+        const auto *found = [&]() -> const TypeDecl * {
+            if (facts_.checked_type_expressions.contains(&*current->underlying))
+                return declaration_for(type_of(*current->underlying));
+            const auto &target = current->underlying->terms.front();
+            if (!target.qualifier && std::ranges::contains(current->parameters, target.name))
+                return nullptr;
+            const auto *ref = lookup_type(target, type_decl_file(*current));
+            return ref ? ref->declaration : nullptr;
+        }();
         if (found == nullptr || found == current) {
             break;
         }
@@ -5659,8 +5831,21 @@ std::optional<HIRType> TypeChecker::check_global(const VarRef &global)
     handler_scopes_.clear();
     handler_checks_.clear();
     active_generic_parameters_.clear();
-    auto type = check_variable(*source);
-    check_handler_dispatches();
+    const auto checkpoint = diagnostics_.checkpoint();
+    std::optional<HIRType> type;
+    // A type query on an annotated global does not depend on its initializer.
+    if (condition_bindings_ && source->declared_type && source->declared_type->terms.size() == 1
+        && !source->declared_type->inferred_length()) {
+        type = resolve_type_syntax(*source->declared_type, global.file_index, { });
+    } else {
+        if (condition_bindings_ && source->expression)
+            prepare_query_signatures(*source->expression, global.file_index);
+        if (!diagnostics_.changed_since(checkpoint))
+            type = check_variable(*source);
+        check_handler_dispatches();
+    }
+    if (condition_bindings_ && diagnostics_.changed_since(checkpoint))
+        type.reset();
     if (type) {
         facts_.global_types.emplace(source, type_table_.intern(*type));
         facts_.global_initialization_order.push_back(source);
@@ -6523,7 +6708,8 @@ std::optional<TypeChecker::EnumPatternInfo> TypeChecker::check_enum_pattern(
     }
     EnumPatternInfo result { variant, pattern.binding, pattern.discard, std::nullopt };
     if (variant->payload.has_value())
-        result.payload_type = substitute_payload(inspected, type_of(*variant->payload));
+        result.payload_type
+            = substitute_payload(inspected, member_type(enum_type, *variant->payload));
     if (result.payload_type.has_value())
         facts_.resolved_pattern_payloads[&pattern] = type_table_.intern(*result.payload_type);
     return result;
@@ -6857,8 +7043,8 @@ public:
                             ++index)
                             parameters.emplace(checker_.symbols_.parameters.at(structure)[index],
                                 from_argument(owner.arguments[index]));
-                        member = from_type(checker_.type_of(found->type), parameters,
-                            checker_.type_decl_file(*structure));
+                        member = from_type(checker_.member_type(*structure, found->type),
+                            parameters, checker_.type_decl_file(*structure));
                     }
                 }
                 if (member.has_value()) {
@@ -7798,7 +7984,8 @@ private:
             }
             equal(instance(symbol_id(checker_.builtin_type(&declaration, declaration.name)),
                 std::move(arguments)));
-            const auto &fields = checker_.representation_decl(declaration).fields;
+            const auto &representation = checker_.representation_decl(declaration);
+            const auto &fields = representation.fields;
             for (std::size_t index = 0; index < expression.children.size(); ++index) {
                 const auto child = collect(*expression.children[index]);
                 if (index >= expression.names.size())
@@ -7807,7 +7994,7 @@ private:
                     [&](const auto &item) { return item.name == expression.names[index]; });
                 if (field != fields.end())
                     solver_.coerce(child,
-                        from_type(checker_.type_of(field->type), parameters,
+                        from_type(checker_.member_type(representation, field->type), parameters,
                             checker_.type_decl_file(declaration)),
                         origin(expression.span));
             }
@@ -7878,8 +8065,8 @@ private:
             for (std::size_t index = 0; index < ids.size(); ++index)
                 parameters.emplace(ids[index], type.arguments[index]);
             solver_.coerce(actuals.front(),
-                from_type(checker_.type_of(*resolved.variant->payload), parameters,
-                    checker_.type_decl_file(*resolved.enum_type)),
+                from_type(checker_.member_type(*resolved.enum_type, *resolved.variant->payload),
+                    parameters, checker_.type_decl_file(*resolved.enum_type)),
                 origin(expression.span));
         }
         solver_.equate(result, from_type(type), origin(expression.span));
@@ -7973,8 +8160,8 @@ private:
                 }
                 if (imported->variant->payload.has_value() && actuals.size() == 1)
                     solver_.coerce(actuals.front(),
-                        from_type(checker_.type_of(*imported->variant->payload), parameters,
-                            checker_.type_decl_file(declaration)),
+                        from_type(checker_.member_type(declaration, *imported->variant->payload),
+                            parameters, checker_.type_decl_file(declaration)),
                         origin(expression.span));
                 solver_.equate(result,
                     instance(symbol_id(checker_.builtin_type(&declaration, declaration.name)),
@@ -10708,7 +10895,15 @@ std::optional<std::pair<HIRType, HIRType>> TypeChecker::explicit_instance(const 
 {
     if (expression.kind != Expr::Kind::Call || expression.children.size() != 2)
         return std::nullopt;
-    const auto interface = type_from_syntax(*expression.children.front());
+    // Both I(T).method() and value.f(arg).method() have this shape. Look up
+    // the callee in expression scope before issuing any type diagnostics.
+    const auto &callee = *expression.children.front();
+    const auto *owner = lookup_type(callee, current_file_);
+    if (!owner
+        || (owner->declaration->kind != TypeDecl::Kind::Interface
+            && owner->declaration->kind != TypeDecl::Kind::Alias))
+        return std::nullopt;
+    const auto interface = type_from_syntax(callee);
     const auto target = type_from_syntax(*expression.children[1]);
     if (!interface || !target)
         return std::nullopt;
@@ -11000,7 +11195,8 @@ std::optional<HIRType> TypeChecker::infer_struct_literal(const Expr &expression)
         return std::nullopt;
     }
     facts_.resolved_expressions[&expression].type = reference->declaration;
-    const auto &fields = representation_decl(*reference->declaration).fields;
+    const auto &representation = representation_decl(*reference->declaration);
+    const auto &fields = representation.fields;
     if (reference->declaration->is_private
         && module_key(reference->file_index) != module_key(current_file_)) {
         report(current_file_, "private type cannot be constructed from another module",
@@ -11036,7 +11232,7 @@ std::optional<HIRType> TypeChecker::infer_struct_literal(const Expr &expression)
         resolved_fields[index] = &*field;
         const auto field_type = TypeSubstitution(type_table_,
             symbols_.parameters.at(&representation_decl(*definition)), normalized.arguments)
-                                    .apply(type_of(field->type));
+                                    .apply(member_type(representation, field->type));
         const auto actual = infer_expression(
             *expression.children[index], &field_type, ExpectedTypeDiagnosticOwner::Caller);
         if (actual.has_value() && !same_or_deferred_type(*actual, field_type)) {
@@ -11460,7 +11656,7 @@ std::optional<HIRType> TypeChecker::check_conversion(const Expr &call, const HIR
         return target;
     if (const auto *source_enum = find_enum(*actual); source_enum && source_enum->underlying
         && source_enum->underlying->terms.size() == 1
-        && same_type(type_of(source_enum->underlying->terms.front()), target))
+        && same_type(member_type(*source_enum, source_enum->underlying->terms.front()), target))
         return target;
     if ((is_numeric_type(*actual) && is_numeric_type(target))
         || (is_scalar_value(*actual, bool_type_) && is_integer_type(target)))
@@ -12371,7 +12567,7 @@ std::optional<HIRType> TypeChecker::infer_field(const Expr &expression)
         return std::nullopt;
     }
     return TypeSubstitution(type_table_, symbols_.parameters.at(structure), base->arguments)
-        .apply(type_of(field->type));
+        .apply(member_type(*structure, field->type));
 }
 
 std::optional<TypeId> TypeChecker::positional_element(const Expr &expression, const HIRType &owner)
@@ -12759,7 +12955,8 @@ std::optional<HIRType> TypeChecker::check_variant_call(const VariantRef &referen
         if (arguments.size() != 1) {
             report(current_file_, "variant constructor requires one payload");
         } else {
-            const auto payload_type = substitute_payload(enum_type, type_of(*variant.payload));
+            const auto payload_type
+                = substitute_payload(enum_type, member_type(declaration, *variant.payload));
             const auto actual = infer_expression(
                 *arguments.front(), &payload_type, ExpectedTypeDiagnosticOwner::Caller);
             if (actual.has_value() && !same_or_deferred_type(*actual, payload_type))

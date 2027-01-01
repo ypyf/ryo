@@ -10,8 +10,10 @@ if sys.target.os == "windows" {
     extern "C" func windows_heap_free(heap: *ffi.c_void, flags: ffi.c_uint,
         pointer: *ffi.c_void) ffi.c_int as "HeapFree";
     type HeapFlags(u32) enum { None = 0 }
+
     const heap_no_flags: ffi.c_uint = ffi.c_uint(u32(HeapFlags.None));
 
+    @inline
     func allocation_header(payload: *u8) **ffi.c_void {
         return align_cast(payload - sizeof(*ffi.c_void));
     }
@@ -43,6 +45,7 @@ if sys.target.os == "windows" {
     extern "C" func posix_memalign(pointer: **ffi.c_void,
         alignment: ffi.c_size_t, size: ffi.c_size_t) ffi.c_int;
     extern "C" func libc_free(pointer: *ffi.c_void) as "free";
+
     const pointer_alignment: ffi.c_size_t = sizeof(*ffi.c_void);
 
     func heap_alloc(size: ffi.c_size_t, alignment: ffi.c_size_t) *ffi.c_void {
@@ -53,7 +56,10 @@ if sys.target.os == "windows" {
         return pointer;
     }
 
-    func heap_free(pointer: *ffi.c_void) { libc_free(pointer); }
+    @inline
+    func heap_free(pointer: *ffi.c_void) {
+        libc_free(pointer);
+    }
 } else {
     compile_error("std/mem requires a Windows, Linux, or macOS target");
 }
@@ -69,6 +75,7 @@ instance Alloc for HeapAlloc {
         return ptr_cast[*u8](pointer);
     }
 
+    @inline
     func free(self: HeapAlloc, pointer: *u8) {
         heap_free(ptr_cast[*ffi.c_void](pointer));
     }

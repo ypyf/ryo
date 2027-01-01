@@ -1,4 +1,5 @@
 import "std/fs";
+import "std/limits";
 import "std/mem";
 import "std/option";
 import "std/testing";
@@ -8,7 +9,7 @@ func check_directory() bool {
     return {
         directory := fs.open(".");
         var found = false;
-        while !found {
+        while true {
             let entry = directory.next();
             if entry case option.Option.Some(value) {
                 value.name.drop();
@@ -23,4 +24,27 @@ func check_directory() bool {
     } |> mem.HeapAlloc{} catch _ => false;
 }
 
-test "directory iteration returns entries" { testing.expect(check_directory()); }
+test "directory iteration returns entries and reaches EOF" { testing.expect(check_directory()); }
+
+test "opening a missing directory preserves the OS error" {
+    {
+        directory := fs.open(".ryo-missing-directory/child");
+        directory.close();
+        testing.expect(false);
+    } |> mem.HeapAlloc{} catch Failure[fs.FsError].raise(err) => {
+        if err case fs.FsError.OsError(code) {
+            testing.expect(code != 0);
+        } else {
+            testing.expect(false);
+        }
+    };
+}
+
+test "opening a path without room for its terminator reports allocation failure" {
+    {
+        let _ = fs.open([]const u8(nil, limits.max(usize)));
+        testing.expect(false);
+    } |> mem.HeapAlloc{} catch Failure[fs.FsError].raise(err) => {
+        if err case fs.FsError.AllocationFailed {} else { testing.expect(false); }
+    };
+}

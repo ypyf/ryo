@@ -25,3 +25,34 @@ func check_filesystem_operations() bool {
 test "filesystem operations use direct system calls" {
     testing.expect(check_filesystem_operations());
 }
+
+func expect_os_error(err: fs.FsError) uses {Failure[()]} {
+    if err case fs.FsError.OsError(code) {
+        testing.expect(code != 0);
+    } else {
+        testing.expect(false);
+    }
+}
+
+test "rejected filesystem operations return OS errors" {
+    {
+        let parent: []const u8 = ".ryo-fs-nonempty";
+        let child: []const u8 = ".ryo-fs-nonempty/child";
+        fs.create_dir(parent);
+        defer fs.remove(parent);
+        fs.create_dir(child);
+        defer fs.remove(child);
+        {
+            fs.create_dir(child);
+            testing.expect(false);
+        } catch Failure[fs.FsError].raise(err) => expect_os_error(err);
+        {
+            fs.remove(parent);
+            testing.expect(false);
+        } catch Failure[fs.FsError].raise(err) => expect_os_error(err);
+        {
+            fs.rename(".ryo-fs-nonempty/missing", child);
+            testing.expect(false);
+        } catch Failure[fs.FsError].raise(err) => expect_os_error(err);
+    } |> mem.HeapAlloc{} catch Failure[fs.FsError].raise(_) => testing.expect(false);
+}

@@ -3,10 +3,8 @@ import "std/limits";
 import { Failure } from "std/effects";
 
 extern "C" func memset(destination: *ffi.c_void, value: ffi.c_int, byte_count: ffi.c_size_t);
-extern "C" func memmove(destination: *ffi.c_void, source: *const ffi.c_void,
-    byte_count: ffi.c_size_t);
-extern "C" func memcpy(destination: *ffi.c_void, source: *const ffi.c_void,
-    byte_count: ffi.c_size_t);
+extern "C" func memmove(destination: *ffi.c_void, source: *const ffi.c_void, byte_count: ffi.c_size_t);
+extern "C" func memcpy(destination: *ffi.c_void, source: *const ffi.c_void, byte_count: ffi.c_size_t);
 
 pub type Alloc effect {
     pub alloc(size: usize, alignment: usize) *u8;
@@ -47,6 +45,7 @@ pub func free[T](items: []T) uses {Alloc} {
     Alloc.free(ptr_cast[*u8](items.ptr));
 }
 
+@inline
 pub func zero_bytes(bytes: []u8) {
     if bytes.len == 0 {
         return;

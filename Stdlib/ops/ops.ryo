@@ -3,119 +3,119 @@ pub type Eq[Rhs] interface {
 }
 
 instance Eq[Self] for bool {
-    @inline(always)
+    @inline
     func eq(self: Self, other: Self) bool {
         return self == other;
     }
 }
 
 instance Eq[Self] for i8 {
-    @inline(always)
+    @inline
     func eq(self: Self, other: Self) bool {
         return self == other;
     }
 }
 
 instance Eq[Self] for i16 {
-    @inline(always)
+    @inline
     func eq(self: Self, other: Self) bool {
         return self == other;
     }
 }
 
 instance Eq[Self] for i32 {
-    @inline(always)
+    @inline
     func eq(self: Self, other: Self) bool {
         return self == other;
     }
 }
 
 instance Eq[Self] for i64 {
-    @inline(always)
+    @inline
     func eq(self: Self, other: Self) bool {
         return self == other;
     }
 }
 
 instance Eq[Self] for u8 {
-    @inline(always)
+    @inline
     func eq(self: Self, other: Self) bool {
         return self == other;
     }
 }
 
 instance Eq[Self] for u16 {
-    @inline(always)
+    @inline
     func eq(self: Self, other: Self) bool {
         return self == other;
     }
 }
 
 instance Eq[Self] for u32 {
-    @inline(always)
+    @inline
     func eq(self: Self, other: Self) bool {
         return self == other;
     }
 }
 
 instance Eq[Self] for u64 {
-    @inline(always)
+    @inline
     func eq(self: Self, other: Self) bool {
         return self == other;
     }
 }
 
 instance Eq[Self] for isize {
-    @inline(always)
+    @inline
     func eq(self: Self, other: Self) bool {
         return self == other;
     }
 }
 
 instance Eq[Self] for usize {
-    @inline(always)
+    @inline
     func eq(self: Self, other: Self) bool {
         return self == other;
     }
 }
 
 instance Eq[Self] for f32 {
-    @inline(always)
+    @inline
     func eq(self: Self, other: Self) bool {
         return self == other;
     }
 }
 
 instance Eq[Self] for f64 {
-    @inline(always)
+    @inline
     func eq(self: Self, other: Self) bool {
         return self == other;
     }
 }
 
 instance Eq[Self] for f128 {
-    @inline(always)
+    @inline
     func eq(self: Self, other: Self) bool {
         return self == other;
     }
 }
 
 instance Eq[Self] for () {
-    @inline(always)
+    @inline
     func eq(self: Self, other: Self) bool {
         return true;
     }
 }
 
 instance[T] Eq[Self] for *T {
-    @inline(always)
+    @inline
     func eq(self: Self, other: Self) bool {
         return self == other;
     }
 }
 
 instance[T] Eq[Self] for *const T {
-    @inline(always)
+    @inline
     func eq(self: Self, other: Self) bool {
         return self == other;
     }

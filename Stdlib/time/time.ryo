@@ -18,20 +18,17 @@ if sys.target.os == "windows" {
     const windows_tick_nanos: i64 = 100;
     const milliseconds_nanos: u64 = 1000000;
     const seconds_nanos: i64 = 1000000000;
-    const windows_max_sleep_milliseconds: u64 = u64(limits.max(u32));
+    // Sleep reserves the largest DWORD for INFINITE.
+    const windows_max_sleep_milliseconds: u64 = u64(limits.max(u32)) - 1;
 
     func wall_nanos() i64 {
         var value = FileTime{low: 0, high: 0};
         windows_system_time(&value);
         let ticks = (u64(value.high) << 32) | u64(value.low);
-        if ticks > u64(limits.max(i64) / windows_tick_nanos)
-            + u64(windows_epoch_seconds) * u64(seconds_nanos / windows_tick_nanos) {
-            panic();
-        }
-        let total = i64(ticks) * windows_tick_nanos;
-        let epoch = windows_epoch_seconds * seconds_nanos;
-        if total < epoch { panic(); }
-        return total - epoch;
+        let ticks_per_second = u64(seconds_nanos / windows_tick_nanos);
+        let seconds = i64(ticks / ticks_per_second) - windows_epoch_seconds;
+        let fraction = i64(ticks % ticks_per_second) * windows_tick_nanos;
+        return unix_nanos(seconds, fraction);
     }
 
     func monotonic_nanos() u64 {
@@ -51,7 +48,7 @@ if sys.target.os == "windows" {
     func sleep_nanos(nanos: u64) {
         remaining := nanos;
         while remaining > 0 {
-            milliseconds := (remaining + milliseconds_nanos - 1) / milliseconds_nanos;
+            milliseconds := 1 + (remaining - 1) / milliseconds_nanos;
             if milliseconds > windows_max_sleep_milliseconds {
                 milliseconds = windows_max_sleep_milliseconds;
             }
@@ -61,17 +58,29 @@ if sys.target.os == "windows" {
             remaining -= elapsed;
         }
     }
-} else if sys.target.os == "linux" {
-    type Timespec extern "C" struct { seconds: ffi.c_long, nanoseconds: ffi.c_long }
+} else if sys.target.os == "linux" || sys.target.os == "macos" {
+    type Timespec extern "C" struct {
+         seconds: ffi.c_long,
+        nanoseconds: ffi.c_long,
+    }
+
     extern "C" func clock_gettime(clock: ffi.c_int, value: *Timespec) ffi.c_int;
     extern "C" func nanosleep(request: *const Timespec, remaining: *Timespec) ffi.c_int;
-    extern "C" func __errno_location() *ffi.c_int;
-    const monotonic_clock: i32 = 1;
+
+    if sys.target.os == "linux" {
+        extern "C" func errno_location() *ffi.c_int as "__errno_location";
+        const monotonic_clock: i32 = 1;
+    } else {
+        extern "C" func errno_location() *ffi.c_int as "__error";
+        const monotonic_clock: i32 = 6;
+    }
+
     func wall_nanos() i64 {
         var value = Timespec{seconds: 0, nanoseconds: 0};
         if clock_gettime(0, &value) != 0 { panic(); }
         return unix_nanos(i64(value.seconds), i64(value.nanoseconds));
     }
+
     func monotonic_nanos() u64 {
         var value = Timespec{seconds: 0, nanoseconds: 0};
         if clock_gettime(monotonic_clock, &value) != 0 { panic(); }
@@ -82,6 +91,7 @@ if sys.target.os == "windows" {
         }
         return seconds * 1000000000 + nanoseconds;
     }
+
     func sleep_nanos(nanos: u64) {
         remaining := nanos;
         while remaining > 0 {
@@ -95,45 +105,7 @@ if sys.target.os == "windows" {
                 remaining -= seconds * 1000000000 + fraction;
                 continue;
             }
-            if i32(*__errno_location()) != 4 { panic(); }
-            remaining = u64(rest.seconds) * 1000000000 + u64(rest.nanoseconds);
-        }
-    }
-} else if sys.target.os == "macos" {
-    type Timespec extern "C" struct { seconds: ffi.c_long, nanoseconds: ffi.c_long }
-    extern "C" func clock_gettime(clock: ffi.c_int, value: *Timespec) ffi.c_int;
-    extern "C" func nanosleep(request: *const Timespec, remaining: *Timespec) ffi.c_int;
-    extern "C" func __error() *ffi.c_int;
-    const monotonic_clock: i32 = 6;
-    func wall_nanos() i64 {
-        var value = Timespec{seconds: 0, nanoseconds: 0};
-        if clock_gettime(0, &value) != 0 { panic(); }
-        return unix_nanos(i64(value.seconds), i64(value.nanoseconds));
-    }
-    func monotonic_nanos() u64 {
-        var value = Timespec{seconds: 0, nanoseconds: 0};
-        if clock_gettime(monotonic_clock, &value) != 0 { panic(); }
-        let seconds = u64(value.seconds);
-        let nanoseconds = u64(value.nanoseconds);
-        if nanoseconds >= 1000000000 || seconds > (limits.max(u64) - nanoseconds) / 1000000000 {
-            panic();
-        }
-        return seconds * 1000000000 + nanoseconds;
-    }
-    func sleep_nanos(nanos: u64) {
-        remaining := nanos;
-        while remaining > 0 {
-            seconds := remaining / 1000000000;
-            if seconds > u64(limits.max(ffi.c_long)) { seconds = u64(limits.max(ffi.c_long)); }
-            let fraction = remaining - seconds * 1000000000;
-            let request = Timespec{seconds: ffi.c_long(seconds),
-                nanoseconds: ffi.c_long(fraction)};
-            var rest = Timespec{seconds: 0, nanoseconds: 0};
-            if nanosleep(&request, &rest) == 0 {
-                remaining -= seconds * 1000000000 + fraction;
-                continue;
-            }
-            if i32(*__error()) != 4 { panic(); }
+            if i32(*errno_location()) != 4 { panic(); }
             remaining = u64(rest.seconds) * 1000000000 + u64(rest.nanoseconds);
         }
     }
@@ -162,6 +134,7 @@ func unix_nanos(seconds: i64, nanoseconds: i64) i64 {
 pub type Duration struct {
     nanos: u64,
 
+    @inline
     pub func from_nanos(value: u64) Self {
         return Self{nanos: value};
     }
@@ -181,9 +154,16 @@ pub type Duration struct {
         return Self{nanos: value * 1000000000};
     }
 
+    @inline
     pub func as_nanos(self: Self) u64 { return self.nanos; }
+
+    @inline
     pub func as_micros(self: Self) u64 { return self.nanos / 1000; }
+
+    @inline
     pub func as_millis(self: Self) u64 { return self.nanos / 1000000; }
+
+    @inline
     pub func as_secs(self: Self) u64 { return self.nanos / 1000000000; }
 
     pub func checked_add(self: Self, other: Self) Option[Duration] {
@@ -196,12 +176,14 @@ pub type Duration struct {
         return Some(Self{nanos: self.nanos - other.nanos});
     }
 
+    @inline
     pub func less_than(self: Self, other: Self) bool {
         return self.nanos < other.nanos;
     }
 }
 
 instance Eq[Self] for Duration {
+    @inline
     func eq(self: Self, other: Self) bool {
         return self.nanos == other.nanos;
     }
@@ -210,10 +192,12 @@ instance Eq[Self] for Duration {
 pub type Instant struct {
     nanos: u64,
 
+    @inline
     pub func from_nanos(value: u64) Self {
         return Self{nanos: value};
     }
 
+    @inline
     pub func as_nanos(self: Self) u64 {
         return self.nanos;
     }
@@ -235,12 +219,14 @@ pub type Instant struct {
         return Some(Self{nanos: self.nanos + duration.as_nanos()});
     }
 
+    @inline
     pub func is_before(self: Self, other: Self) bool {
         return self.nanos < other.nanos;
     }
 }
 
 instance Eq[Self] for Instant {
+    @inline
     func eq(self: Self, other: Self) bool {
         return self.nanos == other.nanos;
     }
@@ -249,10 +235,12 @@ instance Eq[Self] for Instant {
 pub type Timestamp struct {
     unix_nanos: i64,
 
+    @inline
     pub func from_unix_nanos(value: i64) Self {
         return Self{unix_nanos: value};
     }
 
+    @inline
     pub func as_unix_nanos(self: Self) i64 {
         return self.unix_nanos;
     }
@@ -294,12 +282,14 @@ pub type Timestamp struct {
         return Some(Self{unix_nanos: i64(positive)});
     }
 
+    @inline
     pub func is_before(self: Self, other: Self) bool {
         return self.unix_nanos < other.unix_nanos;
     }
 }
 
 instance Eq[Self] for Timestamp {
+    @inline
     func eq(self: Self, other: Self) bool {
         return self.unix_nanos == other.unix_nanos;
     }
@@ -312,6 +302,7 @@ pub type Clock effect {
 pub type SystemClock struct {}
 
 instance Clock for SystemClock {
+    @inline
     func now(self: Self) Timestamp {
         return Timestamp.from_unix_nanos(wall_nanos());
     }
@@ -322,6 +313,7 @@ pub type MonotonicClock effect {
 }
 
 instance MonotonicClock for SystemClock {
+    @inline
     func now(self: Self) Instant {
         return Instant.from_nanos(monotonic_nanos());
     }
@@ -332,6 +324,7 @@ pub type Sleep effect {
 }
 
 instance Sleep for SystemClock {
+    @inline
     func sleep(self: Self, duration: Duration) {
         sleep_nanos(duration.as_nanos());
     }

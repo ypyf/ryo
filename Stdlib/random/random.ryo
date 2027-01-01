@@ -5,6 +5,7 @@ pub type Random effect {
 pub type SplitMix64 struct {
     pub state: u64,
 
+    @inline
     pub func new(seed: u64) Self {
         return Self{state: seed};
     }
@@ -20,10 +21,12 @@ instance Random for SplitMix64 {
     }
 }
 
+@inline
 pub func random_bool() bool uses {Random} {
     return (Random.next_u64() & 1) != 0;
 }
 
+@inline
 pub func random_u32() u32 uses {Random} {
     return u32(Random.next_u64());
 }

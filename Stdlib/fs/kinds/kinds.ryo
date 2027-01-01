@@ -14,12 +14,14 @@ pub type PathKind(i32) enum {
 }
 
 instance Eq[Self] for EntryKind {
+    @inline
     func eq(self: Self, other: Self) bool {
         return u8(self) == u8(other);
     }
 }
 
 instance Eq[Self] for PathKind {
+    @inline
     func eq(self: Self, other: Self) bool {
         return i32(self) == i32(other);
     }

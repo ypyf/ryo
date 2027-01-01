@@ -5,6 +5,54 @@ import "std/testing";
 
 const matches(N: usize, value: [N]u8): bool = value == "windows";
 
+type Config struct { enabled: bool, }
+type Settings = Config;
+const settings = Settings{enabled: true};
+
+type Handle = dependency.Handle;
+type Wrapper[T] struct { value: T, }
+type Resource struct { handle: dependency.Handle, }
+type ReadHandle effect { read() dependency.Handle; }
+
+func raw(resource: Resource) dependency.Handle { return resource.handle; }
+func resource() Resource { return Resource{handle: 42}; }
+let initial = resource();
+
+if sizeof(Wrapper[Resource]) != sizeof(i32) {
+    compile_error("incorrect layout after conditional import");
+}
+if Handle is i32 {
+    const handle_matches = true;
+} else {
+    compile_error("incorrect alias after conditional import");
+}
+if i32 is Handle {
+    const pattern_matches = true;
+} else {
+    compile_error("incorrect type pattern after conditional import");
+}
+if typeof(raw) is func(Resource) i32 {
+    const result_size = sizeof(Handle);
+} else {
+    compile_error("unresolved return type");
+}
+if typeof(raw(resource())) is typeof(resource().handle) {
+    const field_size = sizeof(dependency.Handle);
+} else {
+    compile_error("return type and field type disagree");
+}
+if typeof(ReadHandle.read()) is typeof(initial.handle) {
+    const operation_matches = true;
+} else {
+    compile_error("operation and global field types disagree");
+}
+
+test "conditional import supplies field, signature and condition types" {
+    testing.expect(handle_matches && pattern_matches && operation_matches);
+    testing.expect(result_size == field_size);
+    testing.expect(raw(resource()) == 42);
+}
+
 if false {
     import "unavailable";
     const invalid = missing_name;
@@ -12,7 +60,9 @@ if false {
 } else if matches("linux!!") {
     import "also-unavailable";
 } else if platform.pointer_width == 64 && environment.target.endianness == "little" {
-    import "selected" as dependency;
+    if settings.enabled && Resource is Resource {
+        import "selected" as dependency;
+    }
     func selected_value() i32 { return dependency.value(); }
     if choice {
         type Chosen struct { value: i32, }

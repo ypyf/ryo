@@ -61,12 +61,25 @@ type ProcessId struct {
 type FileDescriptor struct {
     value: usize,
 
-    func from_raw(value: usize) Self { return Self{value: value}; }
-    func invalid() Self { return Self{value: invalid_handle}; }
+    @inline
+    func from_raw(value: usize) Self {
+        return Self{value: value};
+    }
+
+    @inline
+    func invalid() Self {
+        return Self{value: invalid_handle};
+    }
+
+    @inline
     func is_valid(self: Self) bool {
         return self.value != invalid_handle;
     }
-    func raw(self: Self) usize { return self.value; }
+
+    @inline
+    func raw(self: Self) usize {
+        return self.value;
+    }
 }
 
 pub type Pipe struct {
@@ -74,15 +87,20 @@ pub type Pipe struct {
     readable: bool,
     writable: bool,
 
+    @inline
     func from_raw(handle: usize, readable: bool, writable: bool) Self {
         return Self{handle: FileDescriptor.from_raw(handle), readable: readable, writable: writable};
     }
 
+    @inline
     func closed() Self {
         return Self{handle: FileDescriptor.invalid(), readable: false, writable: false};
     }
 
-    pub func is_open(self: *Self) bool { return self.handle.is_valid(); }
+    @inline
+    pub func is_open(self: *Self) bool {
+         return self.handle.is_valid();
+    }
 
     func release(self: *Self) {
         if !self.handle.is_valid() { return; }
@@ -108,6 +126,7 @@ pub type ProcessHandle struct {
     stdout_pipe: Pipe,
     stderr_pipe: Pipe,
 
+    @inline
     pub func from_token(value: i32) Self {
         return Self{value: ProcessId.from_raw(usize(value)),
             stdin_pipe: Pipe.closed(), stdout_pipe: Pipe.closed(),
@@ -124,8 +143,15 @@ pub type ExitKind enum {
 pub type ExitStatus struct {
     kind: ExitKind,
 
-    pub func exited(code: i32) Self { return Self{kind: ExitKind.Exited(code)}; }
-    pub func signaled(signal: i32) Self { return Self{kind: ExitKind.Signaled(signal)}; }
+    @inline
+    pub func exited(code: i32) Self {
+        return Self{kind: ExitKind.Exited(code)};
+    }
+
+    @inline
+    pub func signaled(signal: i32) Self {
+        return Self{kind: ExitKind.Signaled(signal)};
+    }
 
     func from_result(kind: types.CompletionKind, code: i32) Self {
         if kind case types.CompletionKind.Exited { return Self{kind: ExitKind.Exited(code)}; }
@@ -181,6 +207,7 @@ pub type Process effect {
 
 pub type OsProcess struct {}
 
+@inline
 func process_error(code: i32) SystemError {
     return SystemError.from_code(code);
 }
@@ -201,14 +228,6 @@ func valid_environment_entry(value: string.String) bool {
         index += 1;
     }
     return false;
-}
-
-func null_device_path() []const u8 {
-    if sys.target.os == "windows" {
-        return "NUL";
-    } else {
-        return "/dev/null";
-    }
 }
 
 func spawn_process(config: ProcessConfig, working_directory: *const ffi.c_char)
@@ -271,29 +290,11 @@ func spawn_process(config: ProcessConfig, working_directory: *const ffi.c_char)
     }
     defer drop_cstrings(environment_strings, environment_initialized);
 
-    var null_device = cstring.CString.from_slice(null_device_path())
-        catch Failure.raise(_) => Failure.raise(ProcessError.AllocationFailed);
-    defer null_device.drop();
-    var needs_null_device = false;
-    if config.stdin_config case Stdio.Null { needs_null_device = true; }
-    if config.stdout_config case Stdio.Null { needs_null_device = true; }
-    if config.stderr_config case Stdio.Null { needs_null_device = true; }
-    var null_device_pointer: *const ffi.c_char = nil;
-    if needs_null_device { null_device_pointer = null_device.as_ptr(); }
-
-    var result: types.SpawnResult;
-    if sys.target.os == "windows" {
-        result = platform.spawn(program.as_ptr(), argument_pointers.ptr,
-            config.arguments.len + argv_first_argument_index, environment_pointers.ptr,
-            environment_initialized, working_directory, null_device_pointer,
-            config.stdin_config, config.stdout_config, config.stderr_config)
-            catch Failure.raise(_) => Failure.raise(ProcessError.AllocationFailed);
-    } else {
-        result = platform.spawn(program.as_ptr(), argument_pointers.ptr,
-            config.arguments.len + argv_first_argument_index, environment_pointers.ptr,
-            environment_initialized, working_directory, null_device_pointer,
-            config.stdin_config, config.stdout_config, config.stderr_config);
-    }
+    let result = platform.spawn(program.as_ptr(), argument_pointers.ptr,
+        config.arguments.len + argv_first_argument_index, environment_pointers.ptr,
+        environment_initialized, working_directory,
+        config.stdin_config, config.stdout_config, config.stderr_config)
+        catch Failure[mem.AllocationError].raise(_) => Failure.raise(ProcessError.AllocationFailed);
     if result.error_code != 0 {
         Failure.raise(ProcessError.SpawnFailed(process_error(result.error_code)));
     }
@@ -311,8 +312,7 @@ func wait_process(handle: ProcessHandle) ExitStatus uses {Failure[ProcessError]}
     return ExitStatus.from_result(result.kind, result.code);
 }
 
-func try_wait_process(handle: ProcessHandle) Option[ExitStatus]
-    uses {Failure[ProcessError]} {
+func try_wait_process(handle: ProcessHandle) Option[ExitStatus] uses {Failure[ProcessError]} {
     let result = platform.try_wait(handle.value.raw());
     if result.error_code != 0 { Failure.raise(ProcessError.WaitFailed(process_error(result.error_code))); }
     if !result.exited { return None; }
@@ -330,8 +330,7 @@ func detach_process(handle: ProcessHandle) uses {Failure[ProcessError]} {
 }
 
 instance Process for OsProcess {
-    func spawn(self: Self, config: ProcessConfig) ProcessHandle
-        uses {mem.Alloc, Failure[ProcessError]} {
+    func spawn(self: Self, config: ProcessConfig) ProcessHandle uses {mem.Alloc, Failure[ProcessError]} {
         if config.working_directory.is_empty() { return spawn_process(config, nil); }
         directory := cstring.CString.from_slice(config.working_directory.as_bytes())
             catch Failure.raise(_) => Failure.raise(ProcessError.AllocationFailed);
@@ -339,24 +338,30 @@ instance Process for OsProcess {
         return spawn_process(config, directory.as_ptr());
     }
 
+    @inline
     func wait(self: Self, handle: ProcessHandle) ExitStatus uses {Failure[ProcessError]} {
         return wait_process(handle);
     }
 
-    func try_wait(self: Self, handle: ProcessHandle) Option[ExitStatus]
-        uses {Failure[ProcessError]} {
+    @inline
+    func try_wait(self: Self, handle: ProcessHandle) Option[ExitStatus] uses {Failure[ProcessError]} {
         return try_wait_process(handle);
     }
 
+    @inline
     func kill(self: Self, handle: ProcessHandle) uses {Failure[ProcessError]} {
         kill_process(handle);
     }
 
+    @inline
     func detach(self: Self, handle: ProcessHandle) uses {Failure[ProcessError]} {
         detach_process(handle);
     }
 
-    func exit(self: Self, code: i32) noreturn { platform.process_exit(code); }
+    @inline
+    func exit(self: Self, code: i32) noreturn {
+        platform.process_exit(code);
+    }
 }
 
 pub type Command struct {
@@ -368,8 +373,8 @@ pub type Command struct {
     stdout_config: Stdio,
     stderr_config: Stdio,
 
-    pub func new(program: []const u8) Self
-        uses {mem.Alloc, Failure[string.StringError]} {
+    @inline
+    pub func new(program: []const u8) Self uses {mem.Alloc, Failure[string.StringError]} {
         return Self{
             program: string.String.from_slice(program),
             arguments: vec.Vec[string.String].new(),
@@ -390,8 +395,7 @@ pub type Command struct {
         };
     }
 
-    pub func current_dir(self: *Self, value: []const u8)
-        uses {mem.Alloc, Failure[string.StringError]} {
+    pub func current_dir(self: *Self, value: []const u8) uses {mem.Alloc, Failure[string.StringError]} {
         let replacement = path.Path.from_slice(value);
         self.working_directory.drop();
         self.working_directory = replacement;
@@ -406,10 +410,16 @@ pub type Command struct {
         };
     }
 
+    @inline
     pub func stdin(self: *Self, value: Stdio) { self.stdin_config = value; }
+
+    @inline
     pub func stdout(self: *Self, value: Stdio) { self.stdout_config = value; }
+
+    @inline
     pub func stderr(self: *Self, value: Stdio) { self.stderr_config = value; }
 
+    @inline
     func config(self: Self) ProcessConfig {
         return ProcessConfig{
             program: self.program,
@@ -422,6 +432,7 @@ pub type Command struct {
         };
     }
 
+    @inline
     func output_config(self: Self) ProcessConfig {
         return ProcessConfig{
             program: self.program,
@@ -434,18 +445,19 @@ pub type Command struct {
         };
     }
 
+    @inline
     pub func spawn(self: *Self) Child uses {Process} {
         return Child.new(Process.spawn(Command.config(*self)));
     }
 
+    @inline
     pub func status(self: *Self) ExitStatus uses {Process} {
         var child = self.spawn();
         return child.wait();
     }
 
     pub func output(self: *Self) Output
-        uses {Process, mem.Alloc, Failure[ProcessError], Failure[io.IoError],
-            Failure[mem.AllocationError]} {
+        uses {Process, mem.Alloc, Failure[ProcessError], Failure[io.IoError], Failure[mem.AllocationError]} {
         var child = Child.new(Process.spawn(Command.output_config(*self)));
         return child.wait_with_output();
     }
@@ -475,6 +487,7 @@ pub type Child struct {
     cached_status: Option[ExitStatus],
     killed: bool,
 
+    @inline
     pub func new(handle: ProcessHandle) Self {
         return Self{handle: handle, cached_status: None, killed: false};
     }
@@ -514,6 +527,7 @@ pub type Child struct {
         return None;
     }
 
+    @inline
     pub func kill(self: *Self) uses {Process} {
         Process.kill(self.handle);
         self.killed = true;
@@ -528,8 +542,7 @@ pub type Child struct {
     }
 
     pub func wait_with_output(self: *Self) Output
-        uses {Process, mem.Alloc, Failure[ProcessError], Failure[io.IoError],
-            Failure[mem.AllocationError]} {
+        uses {Process, mem.Alloc, Failure[ProcessError], Failure[io.IoError], Failure[mem.AllocationError]} {
         self.handle.stdin_pipe.release();
         var stdout = vec.Vec[u8].new();
         var stderr = vec.Vec[u8].new();
@@ -611,9 +624,20 @@ pub type Child struct {
         return Output{stdout: stdout, stderr: stderr, status: status};
     }
 
-    pub func stdin(self: *Self) *Pipe { return &self.handle.stdin_pipe; }
-    pub func stdout(self: *Self) *Pipe { return &self.handle.stdout_pipe; }
-    pub func stderr(self: *Self) *Pipe { return &self.handle.stderr_pipe; }
+    @inline
+    pub func stdin(self: *Self) *Pipe {
+        return &self.handle.stdin_pipe;
+    }
+
+    @inline
+    pub func stdout(self: *Self) *Pipe {
+        return &self.handle.stdout_pipe;
+    }
+
+    @inline
+    pub func stderr(self: *Self) *Pipe {
+        return &self.handle.stderr_pipe;
+    }
 }
 
 instance io.Writer for Pipe {
@@ -645,4 +669,7 @@ instance io.Reader for Pipe {
     }
 }
 
-pub func exit(code: i32) noreturn uses {Process} { Process.exit(code); }
+@inline
+pub func exit(code: i32) noreturn uses {Process} {
+    Process.exit(code);
+}

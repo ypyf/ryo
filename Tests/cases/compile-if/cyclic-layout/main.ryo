@@ -1,0 +1,13 @@
+type Resource struct { handle: platform.Handle, }
+
+if sizeof(Resource) == 4 {
+    import "selected" as platform;
+} else {
+    import "selected" as platform;
+}
+
+func main() {}
+
+// RUN: compile
+// EXIT: 1
+// STDERR-CONTAINS: "platform"

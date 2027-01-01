@@ -1,0 +1,26 @@
+import { Result, Result.Ok, Result.Err } from "std/result";
+import "std/testing";
+
+test "Ok and Err with identical payloads have opposite predicates" {
+    let success: Result[i32, i32] = Ok(0);
+    let failure: Result[i32, i32] = Err(0);
+    testing.expect(success.is_ok());
+    testing.expect(!success.is_err());
+    testing.expect(failure.is_err());
+    testing.expect(!failure.is_ok());
+}
+
+type Problem struct { code: i32, }
+
+func check[T](value: T, valid: bool) Result[T, Problem] {
+    if valid { return Ok(value); }
+    return Err(Problem{code: 42});
+}
+
+test "generic results support chained predicates without payload equality" {
+    testing.expect(check(false, true).is_ok());
+    let failure = check(false, false);
+    testing.expect(failure.is_err());
+    if failure case Err(problem) { testing.expect_eq(42, problem.code); }
+    else { testing.expect(false); }
+}

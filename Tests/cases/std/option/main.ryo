@@ -1,0 +1,19 @@
+import { Option, Option.Some, Option.None } from "std/option";
+import "std/testing";
+
+test "Some is present even when its payload is false" {
+    let value: Option[bool] = Some(false);
+    testing.expect(value.is_some());
+    testing.expect(!value.is_none());
+    if value case Some(flag) { testing.expect(!flag); }
+    else { testing.expect(false); }
+}
+
+test "None is distinct from a present zero" {
+    let missing: Option[i32] = None;
+    let zero: Option[i32] = Some(0);
+    testing.expect(missing.is_none());
+    testing.expect(!missing.is_some());
+    testing.expect(zero.is_some());
+    testing.expect(!zero.is_none());
+}

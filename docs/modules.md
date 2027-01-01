@@ -573,6 +573,11 @@ Module-level `if` branches contribute imports and declarations only
 when selected. The compiler evaluates their conditions with the semantic
 constant evaluator before loading newly selected imports. Inactive imports
 have no filesystem requirements and introduce no module dependency edges.
+Each round indexes the available names and resolves the dependencies of
+reached conditions on demand. Selected branches can supply imports or
+declarations needed by other conditions in the next round. Full semantic
+checking begins after selection. See the
+[selection rules](semantic.md#conditional-branches).
 
 `std/sys` is a reserved virtual standard module supplied by the compiler.
 `std/target` is a physical standard module containing target identifier enums.

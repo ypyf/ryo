@@ -1,18 +1,18 @@
 import "std/ffi";
 import "std/mem";
 import "std/vec";
-import "std/sys";
 import "std/limits";
 import "std/process/types" as types;
 import { Failure } from "std/effects";
 
-
 type Handle = ffi.c_uintptr_t;
+
 type SecurityAttributes extern "C" struct {
     length: ffi.c_uint,
     descriptor: *ffi.c_void,
     inheritable: ffi.c_int,
 }
+
 type StartupInfo extern "C" struct {
     size: ffi.c_uint,
     reserved: *ffi.c_char,
@@ -33,16 +33,16 @@ type StartupInfo extern "C" struct {
     standard_output: Handle,
     standard_error: Handle,
 }
+
 type ProcessInformation extern "C" struct {
     process: Handle,
     thread: Handle,
     process_id: ffi.c_uint,
     thread_id: ffi.c_uint,
 }
-type ThreadEntry = extern "C" func(*ffi.c_void) ffi.c_uint;
+
 type EnvironmentEntry struct {
-    value: *const u8,
-    length: usize,
+    value: []const u8,
     name_length: usize,
 }
 
@@ -52,33 +52,33 @@ extern "C" func windows_create_pipe(read_handle: *Handle,
 extern "C" func windows_set_handle_information(handle: Handle,
     mask: ffi.c_uint, flags: ffi.c_uint) ffi.c_int as "SetHandleInformation";
 extern "C" func windows_get_std_handle(kind: ffi.c_uint) Handle
-as "GetStdHandle";
+    as "GetStdHandle";
 extern "C" func windows_create_file(path: *const ffi.c_char,
     access: ffi.c_uint, share: ffi.c_uint, security: *SecurityAttributes,
     creation: ffi.c_uint, attributes: ffi.c_uint, template: Handle) Handle
-as "CreateFileA";
+    as "CreateFileA";
 extern "C" func windows_create_process(application: *const ffi.c_char,
     command_line: *ffi.c_char, process_attributes: *ffi.c_void,
     thread_attributes: *ffi.c_void, inherit_handles: ffi.c_int,
     flags: ffi.c_uint, environment: *ffi.c_void, working_directory: *ffi.c_char,
     startup: *StartupInfo, information: *ProcessInformation) ffi.c_int
-as "CreateProcessA";
+    as "CreateProcessA";
 extern "C" func windows_get_environment_strings() *ffi.c_char
-as "GetEnvironmentStringsA";
+    as "GetEnvironmentStrings";
 extern "C" func windows_free_environment_strings(environment: *ffi.c_char)
-ffi.c_int as "FreeEnvironmentStringsA";
+    ffi.c_int as "FreeEnvironmentStringsA";
 extern "C" func windows_close_handle(handle: Handle) ffi.c_int
-as "CloseHandle";
+    as "CloseHandle";
 extern "C" func windows_wait(handle: Handle, milliseconds: ffi.c_uint)
-ffi.c_uint as "WaitForSingleObject";
+    ffi.c_uint as "WaitForSingleObject";
 extern "C" func windows_get_exit_code(handle: Handle,
     code: *ffi.c_uint) ffi.c_int as "GetExitCodeProcess";
 extern "C" func windows_terminate(handle: Handle, code: ffi.c_uint)
-ffi.c_int as "TerminateProcess";
+    ffi.c_int as "TerminateProcess";
 extern "C" func windows_exit(code: ffi.c_uint) noreturn as "ExitProcess";
 extern "C" func windows_read_file(handle: Handle, buffer: *ffi.c_void,
     length: ffi.c_uint, count: *ffi.c_uint, overlapped: *ffi.c_void) ffi.c_int
-as "ReadFile";
+    as "ReadFile";
 extern "C" func windows_write_file(handle: Handle,
     buffer: *const ffi.c_void, length: ffi.c_uint, count: *ffi.c_uint,
     overlapped: *ffi.c_void) ffi.c_int as "WriteFile";
@@ -87,30 +87,42 @@ extern "C" func windows_peek_pipe(handle: Handle, buffer: *ffi.c_void,
     message_count: *ffi.c_uint) ffi.c_int as "PeekNamedPipe";
 extern "C" func windows_sleep(milliseconds: ffi.c_uint) as "Sleep";
 extern "C" func windows_get_last_error() ffi.c_uint as "GetLastError";
-extern "C" func libc_malloc(size: ffi.c_size_t) *ffi.c_void as "malloc";
-extern "C" func libc_free(pointer: *ffi.c_void) as "free";
 
 type AccessMask(u32) enum {
     GenericRead = 2147483648,
     GenericWrite = 1073741824,
 }
+
 type ShareMode(u32) enum { Read = 1, Write = 2 }
+
 type CreationDisposition(u32) enum { OpenExisting = 3 }
+
 type FileAttribute(u32) enum { Normal = 128 }
+
 type HandleFlag(u32) enum { NoFlags = 0, Inherit = 1 }
+
 type StartupFlag(u32) enum { None = 0, UseStandardHandles = 256 }
+
 type StandardHandle(u32) enum {
     Input = 4294967286,
     Output = 4294967285,
     Error = 4294967284,
 }
+
 type WaitResult(u32) enum { Signaled = 0, TimedOut = 258 }
+
 type WaitDuration(u32) enum { Infinite = 4294967295 }
+
 type ErrorCode(i32) enum { BrokenPipe = 109, InvalidParameter = 87 }
+
 type WaitError(i32) enum { InvalidHandle = -1 }
+
 type ExitCode(u32) enum { Terminated = 1 }
+
 type Boolean(i32) enum { Disabled = 0, Enabled = 1 }
+
 type PipeBufferSize(u32) enum { Default = 0 }
+
 type CreationFlags(u32) enum { None = 0 }
 
 const invalid_windows_handle: Handle = Handle(limits.max(usize));
@@ -119,13 +131,11 @@ const generic_read: ffi.c_uint = ffi.c_uint(u32(AccessMask.GenericRead));
 const generic_write: ffi.c_uint = ffi.c_uint(u32(AccessMask.GenericWrite));
 const file_share_read: ffi.c_uint = ffi.c_uint(u32(ShareMode.Read));
 const file_share_write: ffi.c_uint = ffi.c_uint(u32(ShareMode.Write));
-const open_existing: ffi.c_uint =
-    ffi.c_uint(u32(CreationDisposition.OpenExisting));
+const open_existing: ffi.c_uint = ffi.c_uint(u32(CreationDisposition.OpenExisting));
 const normal_file: ffi.c_uint = ffi.c_uint(u32(FileAttribute.Normal));
 const handle_flag_inherit: ffi.c_uint = ffi.c_uint(u32(HandleFlag.Inherit));
 const handle_flags_none: ffi.c_uint = ffi.c_uint(u32(HandleFlag.NoFlags));
-const startf_use_std_handles: ffi.c_uint =
-    ffi.c_uint(u32(StartupFlag.UseStandardHandles));
+const startf_use_std_handles: ffi.c_uint = ffi.c_uint(u32(StartupFlag.UseStandardHandles));
 const startup_flags_none: ffi.c_uint = ffi.c_uint(u32(StartupFlag.None));
 const standard_input: ffi.c_uint = ffi.c_uint(u32(StandardHandle.Input));
 const standard_output: ffi.c_uint = ffi.c_uint(u32(StandardHandle.Output));
@@ -139,60 +149,72 @@ const wait_failed_error: i32 = i32(WaitError.InvalidHandle);
 const terminate_exit_code: ffi.c_uint = ffi.c_uint(u32(ExitCode.Terminated));
 const inheritable_no: ffi.c_int = ffi.c_int(i32(Boolean.Disabled));
 const inheritable_yes: ffi.c_int = ffi.c_int(i32(Boolean.Enabled));
-const default_pipe_buffer_size: ffi.c_uint =
-    ffi.c_uint(u32(PipeBufferSize.Default));
-const no_process_creation_flags: ffi.c_uint =
-    ffi.c_uint(u32(CreationFlags.None));
+const default_pipe_buffer_size: ffi.c_uint = ffi.c_uint(u32(PipeBufferSize.Default));
+const no_process_creation_flags: ffi.c_uint = ffi.c_uint(u32(CreationFlags.None));
 
-pub func invalid_argument_code() i32 { return error_invalid_parameter; }
+@inline
+pub func invalid_argument_code() i32 {
+    return error_invalid_parameter;
+}
 
-func last_error() i32 { return i32(windows_get_last_error()); }
+@inline
+func last_error() i32 {
+    return i32(windows_get_last_error());
+}
+
+@inline
 func to_windows_handle(handle: usize) Handle {
     return Handle(handle);
 }
-func from_windows_handle(handle: Handle) usize { return usize(handle); }
+
+@inline
+func from_windows_handle(handle: Handle) usize {
+    return usize(handle);
+}
+
+@inline
 func close_windows_handle(handle: Handle) {
-    if handle != invalid_windows_handle { windows_close_handle(handle); }
-}
-
-func append_argument(command: *vec.Vec[u8], value: []const u8)
-uses {mem.Alloc, Failure[mem.AllocationError]} {
-    command.push(u8('"'));
-    var index: usize = 0;
-    while index < value.len {
-        var slashes: usize = 0;
-        while index < value.len && value[index] == u8('\\') {
-            slashes += 1;
-            index += 1;
-        }
-    if index == value.len {
-        var trailing = slashes;
-        while trailing > 0 { command.push(u8('\\')); trailing -= 1; }
-        break;
+    if handle != invalid_windows_handle {
+        windows_close_handle(handle);
     }
-if value[index] == u8('"') {
-    var escaped = slashes * 2 + 1;
-    while escaped > 0 { command.push(u8('\\')); escaped -= 1; }
-    command.push(u8('"'));
-} else {
-var plain = slashes;
-while plain > 0 { command.push(u8('\\')); plain -= 1; }
-command.push(value[index]);
-}
-index += 1;
-}
-command.push(u8('"'));
-command.push(u8(' '));
 }
 
-func environment_name_length(value: []const u8) usize {
+func c_bytes(pointer: *const ffi.c_char) []const u8 {
+    let bytes = []const u8(ptr_cast[*const u8](pointer), limits.max(usize));
+    var length: usize = 0;
+    while bytes[length] != 0 { length += 1; }
+    return bytes[..length];
+}
+
+func append_argument(command: *vec.Vec[u8], value: []const u8) uses {mem.Alloc, Failure[mem.AllocationError]} {
+    if !(*command).is_empty() { command.push(u8(' ')); }
+    command.push(u8('"'));
     var index: usize = 0;
-    if value.len > 0 && value[0] == u8('=') { index = 1; }
     while index < value.len {
-        if value[index] == u8('=') { return index + 1; }
+        let start = index;
+        while index < value.len && value[index] == u8('\\') { index += 1; }
+        // The CRT consumes pairs of backslashes before any quote, including
+        // the closing delimiter. An embedded quote needs one extra escape.
+        if index > start {
+            command.append(value[start..index]);
+            if index == value.len || value[index] == u8('"') {
+                command.append(value[start..index]);
+            }
+        }
+        if index == value.len { break; }
+        if value[index] == u8('"') { command.push(u8('\\')); }
+        command.push(value[index]);
         index += 1;
     }
-return value.len;
+    command.push(u8('"'));
+}
+
+func environment_entry(value: []const u8) EnvironmentEntry {
+    var index: usize = 0;
+    // Drive-specific entries such as "=C:=C:\dir" start with an equals sign.
+    if value.len > 0 && value[0] == u8('=') { index = 1; }
+    while index < value.len && value[index] != u8('=') { index += 1; }
+    return EnvironmentEntry{value: value, name_length: index};
 }
 
 func environment_lower(byte: u8) u8 {
@@ -200,322 +222,206 @@ func environment_lower(byte: u8) u8 {
     return byte;
 }
 
-func environment_names_equal(left: EnvironmentEntry,
-    right: EnvironmentEntry) bool {
-    if left.name_length != right.name_length { return false; }
-    let left_bytes = []const u8(left.value, left.name_length);
-    let right_bytes = []const u8(right.value, right.name_length);
-    var index: usize = 0;
-    while index < left.name_length {
-        if environment_lower(left_bytes[index]) != environment_lower(right_bytes[index]) {
-            return false;
-        }
-    index += 1;
-}
-return true;
-}
-
-func environment_entry_less(left: EnvironmentEntry,
-    right: EnvironmentEntry) bool {
-    let left_bytes = []const u8(left.value, left.name_length);
-    let right_bytes = []const u8(right.value, right.name_length);
+func compare_names(left: EnvironmentEntry, right: EnvironmentEntry) i32 {
     var index: usize = 0;
     while index < left.name_length && index < right.name_length {
-        let left_byte = environment_lower(left_bytes[index]);
-        let right_byte = environment_lower(right_bytes[index]);
-        if left_byte < right_byte { return true; }
-        if left_byte > right_byte { return false; }
+        let a = environment_lower(left.value[index]);
+        let b = environment_lower(right.value[index]);
+        if a != b { return i32(a) - i32(b); }
         index += 1;
     }
-return left.name_length < right.name_length;
+    if left.name_length < right.name_length { return -1; }
+    if left.name_length > right.name_length { return 1; }
+    return 0;
 }
 
-func environment_is_overridden(value: []const u8,
-    environment: *const *const ffi.c_char, count: usize) bool {
-    let candidate = EnvironmentEntry{
-        value: value.ptr, length: value.len,
-        name_length: environment_name_length(value),
-    };
-let environment_values = []const *const ffi.c_char(
-    ptr_cast[*const *const ffi.c_char](environment), count);
-var index: usize = 0;
-while index < count {
-    let pointer = environment_values[index];
-    let bytes = []const u8(ptr_cast[*const u8](pointer), limits.max(usize));
-    var length: usize = 0;
-    while bytes[length] != 0 { length += 1; }
-    let entry_bytes = bytes[..length];
-    let entry = EnvironmentEntry{
-        value: entry_bytes.ptr, length: length,
-        name_length: environment_name_length(entry_bytes),
-    };
-if environment_names_equal(candidate, entry) { return true; }
-index += 1;
-}
-return false;
-}
-
-func build_environment(environment: *const *const ffi.c_char, count: usize)
-[]u8 uses {mem.Alloc, Failure[mem.AllocationError]} {
+func build_environment(output: *vec.Vec[u8], environment: *const *const ffi.c_char,
+    count: usize) i32 uses {mem.Alloc, Failure[mem.AllocationError]} {
     let inherited = windows_get_environment_strings();
-    if inherited == nil { return nil; }
+    if inherited == nil { return last_error(); }
     defer windows_free_environment_strings(inherited);
     var entries = vec.Vec[EnvironmentEntry].new();
     defer entries.drop();
-    let environment_values = []const *const ffi.c_char(
-        ptr_cast[*const *const ffi.c_char](environment), count);
-    let inherited_bytes = []const u8(ptr_cast[*const u8](inherited), limits.max(usize));
-    var offset: usize = 0;
-    while inherited_bytes[offset] != 0 {
-        var length: usize = 0;
-        while inherited_bytes[offset + length] != 0 { length += 1; }
-        let entry_bytes = inherited_bytes[offset..offset + length];
-        if !environment_is_overridden(entry_bytes, environment, count) {
-            entries.push(EnvironmentEntry{
-                    value: entry_bytes.ptr, length: length,
-                    name_length: environment_name_length(entry_bytes),
-                });
+    var cursor = inherited;
+    while *cursor != 0 {
+        let entry = c_bytes(cursor);
+        entries.push(environment_entry(entry));
+        cursor = cursor + (entry.len + 1);
     }
-offset += length + 1;
-}
-var index: usize = 0;
-while index < count {
-    let pointer = environment_values[index];
-    let bytes = []const u8(ptr_cast[*const u8](pointer), limits.max(usize));
-    var length: usize = 0;
-    while bytes[length] != 0 { length += 1; }
-    let entry_bytes = bytes[..length];
-    entries.push(EnvironmentEntry{
-            value: entry_bytes.ptr, length: length,
-            name_length: environment_name_length(entry_bytes),
-        });
-index += 1;
-}
-let sorted = entries.as_mut_slice();
-index = 1;
-while index < sorted.len {
-    var position = index;
-    while position > 0 && environment_entry_less(sorted[position], sorted[position - 1]) {
-        let temp = sorted[position - 1];
-        sorted[position - 1] = sorted[position];
-        sorted[position] = temp;
-        position -= 1;
+    let overrides = []const *const ffi.c_char(environment, count);
+    var index: usize = 0;
+    while index < count {
+        entries.push(environment_entry(c_bytes(overrides[index])));
+        index += 1;
     }
-index += 1;
-}
-var output = vec.Vec[u8].new();
-index = 0;
-while index < sorted.len {
-    var end = index + 1;
-    while end < sorted.len && environment_names_equal(sorted[index], sorted[end]) {
-        end += 1;
+
+    // Stable sorting keeps overrides after inherited entries with the same name.
+    let sorted = entries.as_mut_slice();
+    index = 1;
+    while index < sorted.len {
+        let entry = sorted[index];
+        var position = index;
+        while position > 0 && compare_names(entry, sorted[position - 1]) < 0 {
+            sorted[position] = sorted[position - 1];
+            position -= 1;
+        }
+        sorted[position] = entry;
+        index += 1;
     }
-let selected = sorted[end - 1];
-output.append([]const u8(selected.value, selected.length));
-output.push(u8(0));
-index = end;
-}
-output.push(u8(0));
-return output.as_mut_slice();
+    index = 0;
+    while index < sorted.len {
+        let entry = sorted[index];
+        index += 1;
+        if index < sorted.len && compare_names(entry, sorted[index]) == 0 { continue; }
+        output.append(entry.value);
+        output.push(u8(0));
+    }
+    output.push(u8(0));
+    return 0;
 }
 
-func create_pipe(read_handle: *Handle, write_handle: *Handle,
-    error_code: *i32) bool {
-    var security = SecurityAttributes{
-        length: ffi.c_uint(sizeof(SecurityAttributes)),
-        descriptor: nil, inheritable: inheritable_yes,
-    };
-if windows_create_pipe(read_handle, write_handle, &security, default_pipe_buffer_size) == 0 {
-    *error_code = last_error();
-    return false;
-}
-return true;
-}
+type SpawnPipe struct {
+    child: Handle,
+    parent: Handle,
 
-func parent_handle_noninheritable(handle: Handle, error_code: *i32) bool {
-    if windows_set_handle_information(handle, handle_flag_inherit, handle_flags_none) == 0 {
-        *error_code = last_error();
-        return false;
+    @inline
+    func new() Self {
+        return Self{child: invalid_windows_handle, parent: invalid_windows_handle};
     }
-return true;
+
+    func open(self: *Self, input: bool, security: *SecurityAttributes) i32 {
+        var reader: Handle;
+        var writer: Handle;
+        if windows_create_pipe(&reader, &writer, security, default_pipe_buffer_size) == 0 {
+            return last_error();
+        }
+        if input {
+            self.child = reader;
+            self.parent = writer;
+        } else {
+            self.child = writer;
+            self.parent = reader;
+        }
+        if windows_set_handle_information(self.parent, handle_flag_inherit, handle_flags_none) == 0 {
+            return last_error();
+        }
+        return 0;
+    }
+
+    func take_parent(self: *Self) usize {
+        if self.parent == invalid_windows_handle { return 0; }
+        let handle = self.parent;
+        self.parent = invalid_windows_handle;
+        return from_windows_handle(handle);
+    }
+
+    func drop(self: *Self) {
+        close_windows_handle(self.child);
+        close_windows_handle(self.parent);
+    }
 }
 
-func close_spawn_handles(child_stdin: Handle, child_stdout: Handle,
-    child_stderr: Handle, parent_stdin: Handle, parent_stdout: Handle,
-    parent_stderr: Handle) {
-    close_windows_handle(child_stdin);
-    close_windows_handle(child_stdout);
-    close_windows_handle(child_stderr);
-    close_windows_handle(parent_stdin);
-    close_windows_handle(parent_stdout);
-    close_windows_handle(parent_stderr);
+func spawn_error(code: i32) types.SpawnResult {
+    return types.SpawnResult{process: 0, stdin: 0, stdout: 0, stderr: 0, error_code: code};
 }
 
 pub func spawn(program: *const ffi.c_char, arguments: *const *const ffi.c_char,
     argument_count: usize, environment: *const *const ffi.c_char, environment_count: usize,
-    working_directory: *const ffi.c_char, null_device: *const ffi.c_char,
+    working_directory: *const ffi.c_char,
     stdin_mode: types.Stdio, stdout_mode: types.Stdio, stderr_mode: types.Stdio)
-types.SpawnResult uses {mem.Alloc, Failure[mem.AllocationError]} {
+    types.SpawnResult uses {mem.Alloc, Failure[mem.AllocationError]} {
     if program == nil || arguments == nil || (environment_count > 0 && environment == nil) {
-        return types.SpawnResult{
-            process: 0, stdin: 0, stdout: 0, stderr: 0,
-            error_code: error_invalid_parameter,
-        };
-}
-let argument_values = []const *const ffi.c_char(
-    ptr_cast[*const *const ffi.c_char](arguments), argument_count);
-var command = vec.Vec[u8].new();
-var argument_index: usize = 0;
-while argument_index < argument_count {
-    let argument = argument_values[argument_index];
-    let bytes = []const u8(ptr_cast[*const u8](argument), limits.max(usize));
-    var length: usize = 0;
-    while bytes[length] != 0 { length += 1; }
-    append_argument(&command, bytes[..length]);
-    argument_index += 1;
-}
-command.push(u8(0));
-var environment_block: []u8 = nil;
-if environment_count > 0 {
-    environment_block = build_environment(environment, environment_count);
-    if environment_block.ptr == nil {
-        command.drop();
-        return types.SpawnResult{
-            process: 0, stdin: 0, stdout: 0, stderr: 0, error_code: last_error(),
-        };
-}
-}
+        return spawn_error(error_invalid_parameter);
+    }
+    let argument_values = []const *const ffi.c_char(arguments, argument_count);
+    var command = vec.Vec[u8].new();
+    defer command.drop();
+    var index: usize = 0;
+    while index < argument_count {
+        append_argument(&command, c_bytes(argument_values[index]));
+        index += 1;
+    }
+    command.push(u8(0));
+    var environment_block = vec.Vec[u8].new();
+    defer environment_block.drop();
+    if environment_count > 0 {
+        let code = build_environment(&environment_block, environment, environment_count);
+        if code != 0 { return spawn_error(code); }
+    }
 
-var child_stdin = invalid_windows_handle;
-var child_stdout = invalid_windows_handle;
-var child_stderr = invalid_windows_handle;
-var parent_stdin = invalid_windows_handle;
-var parent_stdout = invalid_windows_handle;
-var parent_stderr = invalid_windows_handle;
-var null_handle = invalid_windows_handle;
-var error_code: i32 = 0;
-var redirected = false;
-var null_security = SecurityAttributes{
-    length: ffi.c_uint(sizeof(SecurityAttributes)),
-    descriptor: nil, inheritable: inheritable_yes,
-};
-if stdin_mode case types.Stdio.Piped {
-    redirected = true;
-    if !create_pipe(&child_stdin, &parent_stdin, &error_code)
-    || !parent_handle_noninheritable(parent_stdin, &error_code) {
-        command.drop();
-        if environment_block.ptr != nil { mem.free(environment_block); }
-        close_spawn_handles(child_stdin, child_stdout, child_stderr,
-            parent_stdin, parent_stdout, parent_stderr);
-        return types.SpawnResult{
-            process: 0, stdin: 0, stdout: 0, stderr: 0, error_code: error_code,
-        };
-}
-}
-if stdout_mode case types.Stdio.Piped {
-    redirected = true;
-    if !create_pipe(&parent_stdout, &child_stdout, &error_code)
-    || !parent_handle_noninheritable(parent_stdout, &error_code) {
-        command.drop();
-        if environment_block.ptr != nil { mem.free(environment_block); }
-        close_spawn_handles(child_stdin, child_stdout, child_stderr,
-            parent_stdin, parent_stdout, parent_stderr);
-        return types.SpawnResult{
-            process: 0, stdin: 0, stdout: 0, stderr: 0, error_code: error_code,
-        };
-}
-}
-if stderr_mode case types.Stdio.Piped {
-    redirected = true;
-    if !create_pipe(&parent_stderr, &child_stderr, &error_code)
-    || !parent_handle_noninheritable(parent_stderr, &error_code) {
-        command.drop();
-        if environment_block.ptr != nil { mem.free(environment_block); }
-        close_spawn_handles(child_stdin, child_stdout, child_stderr,
-            parent_stdin, parent_stdout, parent_stderr);
-        return types.SpawnResult{
-            process: 0, stdin: 0, stdout: 0, stderr: 0, error_code: error_code,
-        };
-}
-}
-var needs_null_handle = false;
-if stdin_mode case types.Stdio.Null { needs_null_handle = true; }
-if stdout_mode case types.Stdio.Null { needs_null_handle = true; }
-if stderr_mode case types.Stdio.Null { needs_null_handle = true; }
-if needs_null_handle {
-    redirected = true;
-    null_handle = windows_create_file(null_device, generic_read | generic_write,
-        file_share_read | file_share_write, &null_security,
-        open_existing, normal_file, no_windows_handle);
-    if null_handle == invalid_windows_handle {
-        error_code = last_error();
-        command.drop();
-        if environment_block.ptr != nil { mem.free(environment_block); }
-        close_spawn_handles(child_stdin, child_stdout, child_stderr,
-            parent_stdin, parent_stdout, parent_stderr);
-        return types.SpawnResult{
-            process: 0, stdin: 0, stdout: 0, stderr: 0, error_code: error_code,
-        };
-}
-}
-startup := StartupInfo{
-    size: ffi.c_uint(sizeof(StartupInfo)), reserved: nil, desktop: nil,
-    title: nil, x: 0, y: 0, x_size: 0, y_size: 0, x_count: 0, y_count: 0,
-    fill_attribute: 0, flags: startup_flags_none, show_window: 0, reserved_count: 0,
-    reserved_bytes: nil, standard_input: no_windows_handle,
-    standard_output: no_windows_handle, standard_error: no_windows_handle,
-};
-if redirected {
-    startup.flags = startf_use_std_handles;
-    startup.standard_input = windows_get_std_handle(standard_input);
-    startup.standard_output = windows_get_std_handle(standard_output);
-    startup.standard_error = windows_get_std_handle(standard_error);
-}
-if stdin_mode case types.Stdio.Null { startup.standard_input = null_handle; }
-if stdout_mode case types.Stdio.Null { startup.standard_output = null_handle; }
-if stderr_mode case types.Stdio.Null { startup.standard_error = null_handle; }
-if stdin_mode case types.Stdio.Piped { startup.standard_input = child_stdin; }
-if stdout_mode case types.Stdio.Piped { startup.standard_output = child_stdout; }
-if stderr_mode case types.Stdio.Piped { startup.standard_error = child_stderr; }
-var information = ProcessInformation{
-    process: invalid_windows_handle, thread: invalid_windows_handle,
-    process_id: 0, thread_id: 0,
-};
-var inherit_handles: ffi.c_int = inheritable_no;
-if redirected { inherit_handles = inheritable_yes; }
-var environment_pointer: *ffi.c_void = nil;
-if environment_block.ptr != nil {
-    environment_pointer = ptr_cast[*ffi.c_void](environment_block.ptr);
-}
-let created = windows_create_process(nil, ptr_cast[*ffi.c_char](command.as_mut_slice().ptr),
-    nil, nil, inherit_handles, no_process_creation_flags, environment_pointer,
-    ptr_cast[*ffi.c_char](working_directory), &startup, &information);
-error_code = last_error();
-if null_handle != invalid_windows_handle { close_windows_handle(null_handle); }
-close_windows_handle(child_stdin);
-close_windows_handle(child_stdout);
-close_windows_handle(child_stderr);
-command.drop();
-if environment_block.ptr != nil { mem.free(environment_block); }
-if created == 0 {
-    close_windows_handle(parent_stdin);
-    close_windows_handle(parent_stdout);
-    close_windows_handle(parent_stderr);
-    return types.SpawnResult{
-        process: 0, stdin: 0, stdout: 0, stderr: 0, error_code: error_code,
+    var security = SecurityAttributes{
+        length: ffi.c_uint(sizeof(SecurityAttributes)),
+        descriptor: nil, inheritable: inheritable_yes,
     };
-}
-close_windows_handle(information.thread);
-var stdin_value: usize = 0;
-var stdout_value: usize = 0;
-var stderr_value: usize = 0;
-if parent_stdin != invalid_windows_handle { stdin_value = from_windows_handle(parent_stdin); }
-if parent_stdout != invalid_windows_handle { stdout_value = from_windows_handle(parent_stdout); }
-if parent_stderr != invalid_windows_handle { stderr_value = from_windows_handle(parent_stderr); }
-return types.SpawnResult{
-    process: from_windows_handle(information.process), stdin: stdin_value,
-    stdout: stdout_value, stderr: stderr_value, error_code: 0,
-};
+    var input = SpawnPipe.new();
+    defer input.drop();
+    var output = SpawnPipe.new();
+    defer output.drop();
+    var errors = SpawnPipe.new();
+    defer errors.drop();
+    var redirected = false;
+    if stdin_mode case types.Stdio.Piped {
+        let code = input.open(true, &security);
+        if code != 0 { return spawn_error(code); }
+        redirected = true;
+    }
+    if stdout_mode case types.Stdio.Piped {
+        let code = output.open(false, &security);
+        if code != 0 { return spawn_error(code); }
+        redirected = true;
+    }
+    if stderr_mode case types.Stdio.Piped {
+        let code = errors.open(false, &security);
+        if code != 0 { return spawn_error(code); }
+        redirected = true;
+    }
+    var needs_null = false;
+    if stdin_mode case types.Stdio.Null { needs_null = true; }
+    if stdout_mode case types.Stdio.Null { needs_null = true; }
+    if stderr_mode case types.Stdio.Null { needs_null = true; }
+    var null_handle = invalid_windows_handle;
+    if needs_null {
+        let path: []const u8 = "NUL\0";
+        null_handle = windows_create_file(ptr_cast[*const ffi.c_char](path.ptr),
+            generic_read | generic_write, file_share_read | file_share_write,
+            &security, open_existing, normal_file, no_windows_handle);
+        if null_handle == invalid_windows_handle { return spawn_error(last_error()); }
+        redirected = true;
+    }
+    defer close_windows_handle(null_handle);
+
+    startup := StartupInfo{
+        size: ffi.c_uint(sizeof(StartupInfo)), reserved: nil, desktop: nil,
+        title: nil, x: 0, y: 0, x_size: 0, y_size: 0, x_count: 0, y_count: 0,
+        fill_attribute: 0, flags: startup_flags_none, show_window: 0, reserved_count: 0,
+        reserved_bytes: nil, standard_input: no_windows_handle,
+        standard_output: no_windows_handle, standard_error: no_windows_handle,
+    };
+    var inherit_handles: ffi.c_int = inheritable_no;
+    if redirected {
+        inherit_handles = inheritable_yes;
+        startup.flags = startf_use_std_handles;
+        startup.standard_input = windows_get_std_handle(standard_input);
+        startup.standard_output = windows_get_std_handle(standard_output);
+        startup.standard_error = windows_get_std_handle(standard_error);
+        if stdin_mode case types.Stdio.Null { startup.standard_input = null_handle; }
+        if stdout_mode case types.Stdio.Null { startup.standard_output = null_handle; }
+        if stderr_mode case types.Stdio.Null { startup.standard_error = null_handle; }
+        if stdin_mode case types.Stdio.Piped { startup.standard_input = input.child; }
+        if stdout_mode case types.Stdio.Piped { startup.standard_output = output.child; }
+        if stderr_mode case types.Stdio.Piped { startup.standard_error = errors.child; }
+    }
+    var information: ProcessInformation;
+    let created = windows_create_process(nil, ptr_cast[*ffi.c_char](command.as_mut_slice().ptr),
+        nil, nil, inherit_handles, no_process_creation_flags,
+        ptr_cast[*ffi.c_void](environment_block.as_mut_slice().ptr),
+        ptr_cast[*ffi.c_char](working_directory), &startup, &information);
+    if created == 0 { return spawn_error(last_error()); }
+    close_windows_handle(information.thread);
+    return types.SpawnResult{
+        process: from_windows_handle(information.process), stdin: input.take_parent(),
+        stdout: output.take_parent(), stderr: errors.take_parent(), error_code: 0,
+    };
 }
 
 func wait_process(process: Handle, blocking: bool) types.WaitResult {
@@ -526,20 +432,19 @@ func wait_process(process: Handle, blocking: bool) types.WaitResult {
         return types.WaitResult{exited: false, kind: types.CompletionKind.Unknown,
             code: 0, error_code: 0};
     }
-if result != wait_object {
-    return types.WaitResult{exited: false, kind: types.CompletionKind.Unknown,
-        code: 0, error_code: last_error()};
-}
-var code: ffi.c_uint = 0;
-if windows_get_exit_code(process, &code) == 0 {
-    let error_code = last_error();
+    if result != wait_object {
+        return types.WaitResult{exited: false, kind: types.CompletionKind.Unknown,
+            code: 0, error_code: last_error()};
+    }
+    var code: ffi.c_uint = 0;
+    if windows_get_exit_code(process, &code) == 0 {
+        let error_code = last_error();
+        return types.WaitResult{exited: false, kind: types.CompletionKind.Unknown,
+            code: 0, error_code: error_code};
+    }
     windows_close_handle(process);
-    return types.WaitResult{exited: false, kind: types.CompletionKind.Unknown,
-        code: 0, error_code: error_code};
-}
-windows_close_handle(process);
-return types.WaitResult{exited: true, kind: types.CompletionKind.Exited,
-    code: i32(code), error_code: 0};
+    return types.WaitResult{exited: true, kind: types.CompletionKind.Exited,
+        code: i32(code), error_code: 0};
 }
 
 pub func wait(process: usize) types.WaitResult {
@@ -547,7 +452,7 @@ pub func wait(process: usize) types.WaitResult {
         return types.WaitResult{exited: false, kind: types.CompletionKind.Unknown,
             code: 0, error_code: wait_failed_error};
     }
-return wait_process(to_windows_handle(process), true);
+    return wait_process(to_windows_handle(process), true);
 }
 
 pub func try_wait(process: usize) types.WaitResult {
@@ -555,7 +460,7 @@ pub func try_wait(process: usize) types.WaitResult {
         return types.WaitResult{exited: false, kind: types.CompletionKind.Unknown,
             code: 0, error_code: wait_failed_error};
     }
-return wait_process(to_windows_handle(process), false);
+    return wait_process(to_windows_handle(process), false);
 }
 
 pub func kill(process: usize) i32 {
@@ -563,7 +468,7 @@ pub func kill(process: usize) i32 {
     if windows_terminate(to_windows_handle(process), terminate_exit_code) == 0 {
         return last_error();
     }
-return 0;
+    return 0;
 }
 
 pub func detach(process: usize) i32 {
@@ -572,12 +477,15 @@ pub func detach(process: usize) i32 {
     return 0;
 }
 
-pub func process_exit(code: i32) noreturn { windows_exit(ffi.c_uint(code)); }
+@inline
+pub func process_exit(code: i32) noreturn {
+    windows_exit(ffi.c_uint(code));
+}
 
 pub func read_pipe(handle: usize, buffer: []u8) types.IoResult {
     if buffer.len == 0 { return types.IoResult{count: 0, error_code: 0}; }
     var requested = buffer.len;
-        if requested > usize(limits.max(u32)) { requested = usize(limits.max(u32)); }
+    if requested > usize(limits.max(u32)) { requested = usize(limits.max(u32)); }
     var count: ffi.c_uint = 0;
     if windows_read_file(to_windows_handle(handle), ptr_cast[*ffi.c_void](buffer.ptr),
         ffi.c_uint(requested), &count, nil) == 0 {
@@ -585,19 +493,19 @@ pub func read_pipe(handle: usize, buffer: []u8) types.IoResult {
         if failure == error_broken_pipe { return types.IoResult{count: 0, error_code: 0}; }
         return types.IoResult{count: 0, error_code: failure};
     }
-return types.IoResult{count: usize(count), error_code: 0};
+    return types.IoResult{count: usize(count), error_code: 0};
 }
 
 pub func write_pipe(handle: usize, bytes: []const u8) types.IoResult {
     if bytes.len == 0 { return types.IoResult{count: 0, error_code: 0}; }
     var requested = bytes.len;
-        if requested > usize(limits.max(u32)) { requested = usize(limits.max(u32)); }
+    if requested > usize(limits.max(u32)) { requested = usize(limits.max(u32)); }
     var count: ffi.c_uint = 0;
     if windows_write_file(to_windows_handle(handle), ptr_cast[*const ffi.c_void](bytes.ptr),
         ffi.c_uint(requested), &count, nil) == 0 {
         return types.IoResult{count: 0, error_code: last_error()};
     }
-return types.IoResult{count: usize(count), error_code: 0};
+    return types.IoResult{count: usize(count), error_code: 0};
 }
 
 pub func close_pipe(handle: usize) i32 {
@@ -617,23 +525,23 @@ pub func poll_pipes(stdout: usize, stderr: usize, timeout_ms: i32) types.PipePol
         stdout_ready: false, stderr_ready: false,
         stdout_eof: false, stderr_eof: false, error_code: 0,
     };
-if stdout != 0 {
-    var available: ffi.c_uint = 0;
-    let failure = peek_pipe(stdout, &available);
-    if failure == error_broken_pipe { result.stdout_eof = true; }
-    else if failure != 0 { result.error_code = failure; return result; }
-    else if available > 0 { result.stdout_ready = true; }
-}
-if stderr != 0 {
-    var available: ffi.c_uint = 0;
-    let failure = peek_pipe(stderr, &available);
-    if failure == error_broken_pipe { result.stderr_eof = true; }
-    else if failure != 0 { result.error_code = failure; return result; }
-    else if available > 0 { result.stderr_ready = true; }
-}
-if !result.stdout_ready && !result.stderr_ready && !result.stdout_eof
-&& !result.stderr_eof {
-    windows_sleep(ffi.c_uint(timeout_ms));
-}
-return result;
+    if stdout != 0 {
+        var available: ffi.c_uint = 0;
+        let failure = peek_pipe(stdout, &available);
+        if failure == error_broken_pipe { result.stdout_eof = true; }
+        else if failure != 0 { result.error_code = failure; return result; }
+        else if available > 0 { result.stdout_ready = true; }
+    }
+    if stderr != 0 {
+        var available: ffi.c_uint = 0;
+        let failure = peek_pipe(stderr, &available);
+        if failure == error_broken_pipe { result.stderr_eof = true; }
+        else if failure != 0 { result.error_code = failure; return result; }
+        else if available > 0 { result.stderr_ready = true; }
+    }
+    if !result.stdout_ready && !result.stderr_ready && !result.stdout_eof
+        && !result.stderr_eof {
+        windows_sleep(ffi.c_uint(timeout_ms));
+    }
+    return result;
 }

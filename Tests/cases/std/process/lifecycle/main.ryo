@@ -1,11 +1,92 @@
-import "std/effects";
+import "std/env";
+import "std/ffi";
 import "std/io";
+import "std/iter";
 import "std/mem";
 import "std/option";
 import "std/process";
 import "std/string";
+import "std/sys";
 import "std/testing";
+import "std/time";
 import { Failure } from "std/effects";
+
+extern "C" func getenv(name: *const ffi.c_char) *const ffi.c_char;
+extern "C" func strcmp(left: *const ffi.c_char, right: *const ffi.c_char) ffi.c_int;
+
+func run_child(args: []const []const u8) i32 uses {Failure[io.IoError]} {
+    let mode = args[0];
+    if mode == "success" { return 0; }
+    if mode == "exit" { return 7; }
+    if mode == "sleep" {
+        time.Sleep.sleep(time.Duration.from_secs(2)) |> time.SystemClock{};
+        return 0;
+    }
+    if mode == "env" {
+        let name: []const u8 = "RYO_PROCESS_TEST\0";
+        let expected: []const u8 = "ok\0";
+        let value = getenv(ptr_cast[*const ffi.c_char](name.ptr));
+        if value != nil && strcmp(value, ptr_cast[*const ffi.c_char](expected.ptr)) == 0 {
+            return 0;
+        }
+        return 1;
+    }
+    if mode == "args" {
+        var index: usize = 1;
+        while index < args.len {
+            if index > 1 { io.Writer.write_all("|") |> io.Stdout{}; }
+            io.Writer.write_all(args[index]) |> io.Stdout{};
+            index += 1;
+        }
+        return 0;
+    }
+    if mode == "streams" {
+        io.Writer.write_all("out") |> io.Stdout{};
+        io.Writer.write_all("err") |> io.Stderr{};
+        return 0;
+    }
+    if mode == "large" {
+        var buffer: [4000]u8;
+        mem.zero_bytes(buffer[..]);
+        var count: usize = 0;
+        while count < 50 {
+            io.Writer.write_all(buffer[..]) |> io.Stdout{};
+            io.Writer.write_all(buffer[..]) |> io.Stderr{};
+            count += 1;
+        }
+        return 0;
+    }
+    if mode == "echo" {
+        var buffer: [32]u8;
+        let count = io.Reader.read(buffer[..]) |> io.Stdin{};
+        io.Writer.write_all(buffer[..count]) |> io.Stdout{};
+        return 0;
+    }
+    return 2;
+}
+
+// A spawned copy runs the requested operation and exits before the test runner
+// writes its first report, leaving the pipe contents entirely under test control.
+func child_command(mode: []const u8) process.Command
+    uses {mem.Alloc, Failure[string.StringError], Failure[mem.AllocationError]} {
+    var args: [8][]const u8;
+    var count: usize = 0;
+    let values = args[..];
+    let length = &count;
+    env.args().iterate() |> value => {
+        if *length == values.len { panic(); }
+        values[*length] = value;
+        *length += 1;
+    };
+    if count == 0 || args[0].len == 0 { panic(); }
+    if count > 1 {
+        let status = run_child(args[1..count]) catch Failure[io.IoError].raise(_) => 3;
+        process.exit(status) |> process.OsProcess{} catch _ => panic();
+    }
+    command := process.Command.new(args[0]);
+    command.arg(mode);
+    return command;
+}
 
 type MockProcess struct {}
 
@@ -30,10 +111,10 @@ instance process.Process for MockProcess {
 
 func check_process_lifecycle() bool {
     return {
-        command := process.Command.new("/usr/bin/true");
+        command := child_command("success");
+        defer command.drop();
         command.arg("--");
         let status = command.status() |> process.OsProcess{};
-        command.drop();
         return status.success();
     } |> mem.HeapAlloc{} catch {
         Failure[process.ProcessError].raise(_) => false,
@@ -42,15 +123,53 @@ func check_process_lifecycle() bool {
     };
 }
 
+test "arguments preserve spaces, trailing backslashes, quotes and empty values" {
+    {
+        command := child_command("args");
+        defer command.drop();
+        command.arg("a b\\");
+        command.arg("c\\\\");
+        command.arg("d\\\"e");
+        command.arg("");
+        result := command.output() |> process.OsProcess{};
+        defer result.drop();
+        testing.expect(result.status.success());
+        testing.expect_eq("a b\\|c\\\\|d\\\"e|", result.stdout.as_slice());
+    } |> mem.HeapAlloc{} catch {
+        Failure[process.ProcessError].raise(_) => testing.expect(false),
+        Failure[string.StringError].raise(_) => testing.expect(false),
+        Failure[mem.AllocationError].raise(_) => testing.expect(false),
+        Failure[io.IoError].raise(_) => testing.expect(false),
+    };
+}
+
 test "process effect spawns and waits for a child" {
     testing.expect(check_process_lifecycle());
+}
+
+test "null streams discard both outputs without creating parent pipes" {
+    {
+        command := child_command("streams");
+        defer command.drop();
+        command.stdin(process.Stdio.Null);
+        command.stdout(process.Stdio.Null);
+        command.stderr(process.Stdio.Null);
+        child := command.spawn() |> process.OsProcess{};
+        let piped = child.stdin().is_open() || child.stdout().is_open() || child.stderr().is_open();
+        let status = child.wait() |> process.OsProcess{};
+        testing.expect(!piped && status.success());
+    } |> mem.HeapAlloc{} catch {
+        Failure[process.ProcessError].raise(_) => testing.expect(false),
+        Failure[string.StringError].raise(_) => testing.expect(false),
+        Failure[mem.AllocationError].raise(_) => testing.expect(false),
+    };
 }
 
 func check_mock_process() bool {
     return {
         command := process.Command.new("ignored");
+        defer command.drop();
         let status = command.status() |> MockProcess{};
-        command.drop();
         return status.success();
     } |> mem.HeapAlloc{} catch Failure[string.StringError].raise(_) => false;
 }
@@ -61,7 +180,8 @@ test "process commands accept a lexical mock backend" {
 
 func check_piped_output() bool {
     return {
-        command := process.Command.new("/usr/bin/printf");
+        command := child_command("args");
+        defer command.drop();
         command.arg("hello");
         command.stdout(process.Stdio.Piped);
         var child = command.spawn() |> process.OsProcess{};
@@ -73,7 +193,6 @@ func check_piped_output() bool {
             stream.close();
         }
         let status = child.wait() |> process.OsProcess{};
-        command.drop();
         return count == 5 && buffer[0] == 'h' && buffer[1] == 'e' && buffer[2] == 'l'
             && buffer[3] == 'l' && buffer[4] == 'o' && status.success();
     } |> mem.HeapAlloc{} catch {
@@ -90,11 +209,9 @@ test "piped child output implements io.Reader" {
 
 func check_wait_with_output() bool {
     return {
-        command := process.Command.new("/bin/sh");
-        command.arg("-c");
-        command.arg("printf out; printf err >&2");
+        command := child_command("streams");
+        defer command.drop();
         result := command.output() |> process.OsProcess{};
-        command.drop();
         let stdout = result.stdout.as_slice();
         let stderr = result.stderr.as_slice();
         let valid = stdout.len == 3 && stderr.len == 3
@@ -117,11 +234,9 @@ test "wait_with_output is a synchronous process composition" {
 
 func check_wait_with_output_drains_both_pipes() bool {
     return {
-        command := process.Command.new("/bin/sh");
-        command.arg("-c");
-        command.arg("yes x 2>/dev/null | head -c 200000 & yes y 2>/dev/null | head -c 200000 >&2 & wait");
+        command := child_command("large");
+        defer command.drop();
         result := command.output() |> process.OsProcess{};
-        command.drop();
         let valid = result.stdout.as_slice().len == 200000
             && result.stderr.as_slice().len == 200000 && result.status.success();
         result.drop();
@@ -140,12 +255,11 @@ test "wait_with_output drains both pipes without deadlocking" {
 
 func check_process_environment() bool {
     return {
-        command := process.Command.new("/bin/sh");
-        command.arg("-c");
-        command.arg("test \"$RYO_PROCESS_TEST\" = ok");
+        command := child_command("env");
+        defer command.drop();
+        command.env("RYO_PROCESS_TEST", "old");
         command.env("RYO_PROCESS_TEST", "ok");
         let status = command.status() |> process.OsProcess{};
-        command.drop();
         return status.success();
     } |> mem.HeapAlloc{} catch {
         Failure[process.ProcessError].raise(_) => false,
@@ -160,10 +274,10 @@ test "process command passes environment overrides" {
 
 func check_invalid_working_directory_fails() bool {
     return {
-        command := process.Command.new("/usr/bin/true");
+        command := child_command("success");
+        defer command.drop();
         command.current_dir("/path/that/does/not/exist");
         let status = command.status() |> process.OsProcess{};
-        command.drop();
         return false;
     } |> mem.HeapAlloc{} catch {
         Failure[process.ProcessError].raise(_) => true,
@@ -178,11 +292,9 @@ test "invalid working directory makes the child fail" {
 
 func check_nonzero_exit_status() bool {
     return {
-        command := process.Command.new("/bin/sh");
-        command.arg("-c");
-        command.arg("exit 7");
+        command := child_command("exit");
+        defer command.drop();
         let status = command.status() |> process.OsProcess{};
-        command.drop();
         if status.code() case option.Option.Some(code) { return code == 7; }
         return false;
     } |> mem.HeapAlloc{} catch {
@@ -198,7 +310,8 @@ test "process reports nonzero exit status" {
 
 func check_pipe_round_trip() bool {
     return {
-        command := process.Command.new("/bin/cat");
+        command := child_command("echo");
+        defer command.drop();
         command.stdin(process.Stdio.Piped);
         command.stdout(process.Stdio.Piped);
         var child = command.spawn() |> process.OsProcess{};
@@ -209,7 +322,6 @@ func check_pipe_round_trip() bool {
         let count = io.Reader.read(buffer[..]) |> child.stdout();
         child.stdout().close();
         let status = child.wait() |> process.OsProcess{};
-        command.drop();
         return status.success() && count == 16 && buffer[0] == u8('h')
             && buffer[15] == u8('n');
     } |> mem.HeapAlloc{} catch {
@@ -226,18 +338,19 @@ test "stdin and stdout pipes round trip synchronously" {
 
 func check_try_wait_then_kill() bool {
     return {
-        command := process.Command.new("/bin/sh");
-        command.arg("-c");
-        command.arg("sleep 2");
+        command := child_command("sleep");
+        defer command.drop();
         var child = command.spawn() |> process.OsProcess{};
         let pending = child.try_wait() |> process.OsProcess{};
         if pending case option.Option.Some(_) {
-            command.drop();
             return false;
         }
         child.kill() |> process.OsProcess{};
         let status = child.wait() |> process.OsProcess{};
-        command.drop();
+        if sys.target.os == "windows" {
+            if status.code() case option.Option.Some(code) { return code == 1; }
+            return false;
+        }
         if status.signal() case option.Option.Some(signal) { return signal == 9; }
         return false;
     } |> mem.HeapAlloc{} catch {
@@ -247,16 +360,16 @@ func check_try_wait_then_kill() bool {
     };
 }
 
-test "try_wait reports pending and kill reports SIGKILL" {
+test "try_wait reports pending and kill reports platform termination" {
     testing.expect(check_try_wait_then_kill());
 }
 
 func check_missing_program_fails_child() bool {
     return {
         command := process.Command.new("/path/that/does/not/exist");
+        defer command.drop();
         var child = command.spawn() |> process.OsProcess{};
         let status = child.wait() |> process.OsProcess{};
-        command.drop();
         return false;
     } |> mem.HeapAlloc{} catch {
         Failure[process.ProcessError].raise(_) => true,
@@ -286,11 +399,11 @@ test "invalid process handle is rejected" {
 
 func check_child_wait_is_cached() bool {
     return {
-        command := process.Command.new("/usr/bin/true");
+        command := child_command("success");
+        defer command.drop();
         var child = command.spawn() |> process.OsProcess{};
         let first = child.wait() |> process.OsProcess{};
         let second = child.wait() |> process.OsProcess{};
-        command.drop();
         return first.success() && second.success();
     } |> mem.HeapAlloc{} catch {
         Failure[process.ProcessError].raise(_) => false,
@@ -305,10 +418,10 @@ test "child wait can be called repeatedly through cached status" {
 
 func check_detach_releases_child() bool {
     return {
-        command := process.Command.new("/usr/bin/true");
+        command := child_command("success");
+        defer command.drop();
         var child = command.spawn() |> process.OsProcess{};
         child.detach() |> process.OsProcess{};
-        command.drop();
         return true;
     } |> mem.HeapAlloc{} catch {
         Failure[process.ProcessError].raise(_) => false,
