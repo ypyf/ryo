@@ -142,7 +142,7 @@ void TypeSolver::require_equality_comparable(TypeId left, TypeId right, std::siz
     comparisons_.push_back({ left, right, origin });
 }
 
-TypeSolution TypeSolver::unify() const
+TypeSolution TypeSolver::unify(Unification mode) const
 {
     TypeSolution solution(types_);
     solution.constants = constants;
@@ -194,6 +194,20 @@ TypeSolution TypeSolver::unify() const
         if (a.parameter || b.parameter || a.kind == HIRType::Kind::Common
             || b.kind == HIRType::Kind::Common) {
             add_constraint(BinaryTypeConstraint::Kind::Equal, left, right, origin);
+            return;
+        }
+        if (mode == Unification::InstanceOverlap && (a.tuple_pack || b.tuple_pack)
+            && a.kind == HIRType::Kind::Tuple && b.kind == HIRType::Kind::Tuple) {
+            // An open tail can absorb any remaining components. Compare the
+            // mandatory positions even inside nested tuples and contracts.
+            const auto x = a.arguments.size() - a.tuple_pack;
+            const auto y = b.arguments.size() - b.tuple_pack;
+            if ((!a.tuple_pack && x < y) || (!b.tuple_pack && y < x))
+                solution.errors.push_back(
+                    { origins.at(origin), TypeConstraintError::Kind::Conflict, left, right });
+            else
+                for (std::size_t i = 0; i < std::min(x, y); ++i)
+                    self(a.arguments[i].type_id(), b.arguments[i].type_id(), origin, self);
             return;
         }
         if (!compatible_shape(a, b, conversion)) {

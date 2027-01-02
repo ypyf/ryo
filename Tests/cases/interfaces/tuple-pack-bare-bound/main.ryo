@@ -1,0 +1,6 @@
+type Marker[A] interface {}
+instance[A: Marker[T], ...T] Marker[Self] for (A, ...T) {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "parameter pack requires expansion"

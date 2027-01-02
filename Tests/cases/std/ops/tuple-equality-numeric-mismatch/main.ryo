@@ -1,0 +1,12 @@
+import "std/ops";
+import "std/testing";
+
+test "tuple comparison does not widen typed numeric components" {
+    let narrow: (i32,) = (1,);
+    let wide: (i64,) = (1,);
+    testing.expect(narrow == wide);
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "equality-comparable type"

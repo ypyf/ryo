@@ -1,0 +1,7 @@
+type Marker interface {}
+instance[...T] Marker for (...T) {}
+instance Marker for () {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "overlapping interface instances"

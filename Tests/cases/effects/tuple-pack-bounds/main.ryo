@@ -1,0 +1,21 @@
+import "std/ops";
+import "std/testing";
+
+type E[A] error { bad(); }
+
+func checked[T: ops.Eq[T]](a: T) bool uses {E[T]} {
+    if a == a { E[T].bad(); }
+    return false;
+}
+
+func fail[...T](v: (...T)) bool uses {E[(...T)]} {
+    E[(...T)].bad();
+    return false;
+}
+
+test "each specialization checks its own effect bound" {
+    testing.expect(checked(true) catch E[bool].bad() => true);
+    testing.expect(checked(1) catch E[i32].bad() => true);
+    testing.expect(fail(()) catch E[()].bad() => true);
+    testing.expect(fail((1, true)) catch E[(i32, bool)].bad() => true);
+}

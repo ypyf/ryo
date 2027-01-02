@@ -77,7 +77,9 @@ const d = text("Alice");
 Pack arguments are checked before the constant body is evaluated. A type pack
 cannot receive values, a value pack cannot receive types, and a value outside
 its bound is rejected. A pack name cannot be used as an ordinary type,
-constant, or value expression.
+constant, or value expression. A type pack can form a tuple type, for example
+`const size(...T): usize = sizeof((...T));`. Pack iteration accepts an
+optional zero-based constant index as in `...T |index, Item| { ... }`.
 
 Declaration identity determines whether `base(...)` is an ordinary call or a
 generic constant application. Generic constant arguments may denote types or

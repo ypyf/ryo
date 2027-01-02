@@ -1,0 +1,10 @@
+import "std/ops";
+import "std/testing";
+
+test "different tuple lengths cannot be compared even with !=" {
+    testing.expect((1, true) != (1,));
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "equality-comparable type"

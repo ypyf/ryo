@@ -1,0 +1,14 @@
+import "std/ops";
+
+type StartupError error { failed(); }
+
+func main() {
+    if (1, true) == (1, true) {
+        StartupError.failed();
+    }
+}
+
+// RUN: build
+// RUN: execute
+// EXIT: 1
+// STDERR-CONTAINS: "Unhandled error: StartupError.failed"

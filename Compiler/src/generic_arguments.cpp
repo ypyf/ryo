@@ -114,8 +114,6 @@ std::optional<std::vector<GenericArgument>> TypeChecker::normalize_fixed_generic
 std::optional<std::vector<GenericArgument>> TypeChecker::normalize_function_generic_arguments(
     const FuncDecl &function, const std::vector<GenericArgument> &arguments, SourceSpan span)
 {
-    if (arguments.empty())
-        return arguments;
     const auto &ids = symbols_.parameters.at(&function);
     const auto offset = function_parameter_offset(function);
     const auto count = function.generic_parameters.size()
@@ -151,6 +149,10 @@ std::optional<std::vector<GenericArgument>> TypeChecker::normalize_generic_param
                 elements.end(), arguments[index].pack().begin(), arguments[index].pack().end());
         else
             elements.emplace_back(arguments[index]);
+    }
+    if (std::ranges::any_of(elements, [](const auto &element) { return !element.is_type(); })) {
+        report(file, "type parameter pack requires type arguments", span);
+        return std::nullopt;
     }
     result.emplace_back(std::move(elements));
     for (std::size_t index = tail; index < arguments.size(); ++index)

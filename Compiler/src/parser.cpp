@@ -526,37 +526,18 @@ private:
                     span_from(visibility_start));
                 return false;
             }
-            std::vector<std::string> generic_parameters;
-            std::vector<std::optional<ConstraintExpr>> parameter_constraints;
-            if (consume("[")) {
-                while (!at("]") && !at_end()) {
-                    auto name = take_name(true);
-                    if (!name)
-                        return false;
-                    std::optional<ConstraintExpr> constraint;
-                    if (consume(":")) {
-                        auto parsed = parse_constraint();
-                        if (!parsed)
-                            return false;
-                        constraint = std::move(*parsed);
-                    }
-                    generic_parameters.push_back(std::move(*name));
-                    parameter_constraints.push_back(std::move(constraint));
-                    if (!consume(","))
-                        break;
-                }
-                if (!expect("]"))
-                    return false;
-            }
+            auto instance = std::make_shared<InstanceSyntax>();
+            if (!parse_generic_parameters(*instance))
+                return false;
             auto contract = parse_named_type();
             if (!contract || !expect("for"))
                 return false;
             auto target = parse_type();
             if (!target || !expect("{"))
                 return false;
-            auto instance = std::make_shared<InstanceSyntax>(InstanceSyntax { std::move(*contract),
-                std::move(*target), std::move(generic_parameters), std::move(parameter_constraints),
-                span_from(start), source.declarations.size() });
+            instance->contract = std::move(*contract);
+            instance->target = std::move(*target);
+            instance->first_member = source.declarations.size();
             while (!at("}") && !at_end()) {
                 std::vector<AttributeSyntax> member_attributes;
                 if (!parse_attributes(member_attributes))
@@ -1084,6 +1065,33 @@ private:
         return declaration;
     }
 
+    bool parse_generic_parameters(auto &declaration)
+    {
+        if (!consume("["))
+            return true;
+        while (!at("]") && !at_end()) {
+            const bool pack = consume("...");
+            const auto start = current();
+            auto name = take_name(true);
+            if (!name)
+                return false;
+            if constexpr (requires { declaration.parameter_spans; })
+                declaration.parameter_spans.push_back(span_from(start));
+            std::optional<ConstraintExpr> constraint;
+            if (consume(":")) {
+                constraint = parse_constraint();
+                if (!constraint)
+                    return false;
+            }
+            declaration.generic_parameters.push_back(std::move(*name));
+            declaration.generic_parameter_packs.push_back(pack);
+            declaration.parameter_constraints.push_back(std::move(constraint));
+            if (!consume(",") || pack)
+                break;
+        }
+        return expect("]");
+    }
+
     std::optional<FuncDecl> parse_func_decl(
         bool is_private, bool external = false, bool control = false, bool exported = false)
     {
@@ -1102,30 +1110,8 @@ private:
             return std::nullopt;
         }
         declaration.name = std::move(*name);
-        if (!external && consume("[")) {
-            while (!at("]") && !at_end()) {
-                const auto parameter_span
-                    = SourceSpan { 0, current().begin_offset, current().end_offset };
-                auto parameter_name = take_name(true);
-                if (!parameter_name.has_value())
-                    return std::nullopt;
-                std::optional<ConstraintExpr> constraint;
-                if (consume(":")) {
-                    auto parsed_constraint = parse_constraint();
-                    if (!parsed_constraint.has_value())
-                        return std::nullopt;
-                    constraint = std::move(*parsed_constraint);
-                }
-                declaration.generic_parameters.push_back(std::move(*parameter_name));
-                declaration.generic_parameter_packs.push_back(false);
-                declaration.parameter_spans.push_back(parameter_span);
-                declaration.parameter_constraints.push_back(std::move(constraint));
-                if (!consume(","))
-                    break;
-            }
-            if (!expect("]"))
-                return std::nullopt;
-        }
+        if (!external && !parse_generic_parameters(declaration))
+            return std::nullopt;
         if (!expect("(")) {
             return std::nullopt;
         }
@@ -1405,6 +1391,18 @@ private:
                 while (!at(")") && !at_end()) {
                     const auto rest_start = current();
                     if (consume("...")) {
+                        if (!type_pattern && at(TokenKind::Identifier)) {
+                            auto parameter = parse_named_type();
+                            if (!parameter)
+                                return std::nullopt;
+                            GenericArgumentSyntax argument;
+                            argument.type = std::make_shared<TypeExpr>(std::move(*parameter));
+                            argument.expansion = true;
+                            argument.span = span_from(rest_start);
+                            type.generic_arguments.emplace_back(std::move(argument));
+                            consume(",");
+                            break;
+                        }
                         if (!type_pattern) {
                             report("tuple rest syntax is only allowed in type patterns");
                             return std::nullopt;
@@ -1673,6 +1671,13 @@ private:
             auto item = take_binding();
             if (!item)
                 return std::nullopt;
+            std::optional<std::string> index;
+            if (consume(",")) {
+                index = std::move(item);
+                item = take_binding();
+                if (!item)
+                    return std::nullopt;
+            }
             if (!expect("|") || !at("{"))
                 return std::nullopt;
             auto body = parse_block();
@@ -1681,6 +1686,7 @@ private:
             auto statement = std::make_shared<Stmt>();
             statement->kind = Stmt::Kind::CompileTimeExpansion;
             statement->expression = std::move(iterable);
+            statement->expansion_index = std::move(index);
             statement->expansion_item = std::move(*item);
             statement->body = std::move(*body);
             statement->span = span_from(start);

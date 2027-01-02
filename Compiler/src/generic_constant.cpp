@@ -1042,6 +1042,8 @@ TypeChecker::ConstantBlockResult TypeChecker::execute_constant_statement(const S
         break;
     }
     case Stmt::Kind::CompileTimeExpansion: {
+        if (!valid_expansion_bindings(statement))
+            break;
         const auto &expression = *statement.expression;
         GenericArgumentSyntax syntax;
         syntax.expression = statement.expression;
@@ -1062,12 +1064,14 @@ TypeChecker::ConstantBlockResult TypeChecker::execute_constant_statement(const S
             for (const auto &element : iterable->elements)
                 elements->emplace_back(*element);
         }
+        std::size_t index = 0;
         for (const auto &element : *elements) {
             if (!charge_constant_work(1, statement.span))
                 break;
             scopes_.emplace_back();
             constant_frames_.emplace_back();
             type_capture_scopes_.emplace_back();
+            bind_expansion_index(statement, index++);
             const auto &name = statement.expansion_item;
             if (name != "_") {
                 if (element.is_type())

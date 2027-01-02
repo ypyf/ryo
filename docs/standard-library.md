@@ -648,7 +648,9 @@ Homogeneous `Eq[Self] for T` instances are provided for `bool`, `i8`, `i16`, `i3
 Standard instances require identical operand types. Each delegates to the
 primitive comparison, preserving IEEE NaN behavior for floating-point values.
 Pointer instances compare addresses for `*T` with `*T` and `*const T` with
-`*const T`. The Unit instance returns true. Generic array
+`*const T`. One tuple instance covers every arity, including `()`. Each
+component must implement `Eq` for its own type. Comparison stops at the
+first unequal component and returns true for the empty tuple. Generic array
 and slice instances (`[N]T`, `[]T`, and `[]const T`) implement `Eq[[N]T]`,
 `Eq[[]T]`, and `Eq[[]const T]`, respectively, and require `T: Eq[T]`; they
 compare contents in index order, stopping at the first difference. Slices

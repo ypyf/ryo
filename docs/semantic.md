@@ -546,12 +546,15 @@ not require compile-time element values. The iterable expression is evaluated
 once, and each component value is copied into that iteration's mutable `item`
 binding. Assigning to `item` changes only that copy.
 
-The single binding is required and may be `_` to discard the component. Each
-iteration has a separate lexical scope, and `break` and `continue` target the
-nearest tuple expansion or `while` loop.
+In `...tuple |index, item| { ... }`, `index` is a zero-based `usize` constant.
+It can project the corresponding component of another tuple as `other[index]`.
+The same index binding is available when iterating a parameter pack.
+Either binding may be `_`. Named bindings must be distinct, even for an
+empty expansion. Each iteration has a separate lexical scope. `break` and
+`continue` target the nearest tuple expansion or `while` loop.
 `return` exits the enclosing function or compile-time constant evaluation.
-Expansion is a statement and produces no value. Ordinary execution accepts
-only tuple values as iterables; expanding `()` executes no bodies.
+Expansion is a statement and produces no value. Expanding `()` or an empty
+pack executes no bodies.
 
 A `catch` clause block introduces neither a callable nor a loop boundary.
 An explicit `return` exits the enclosing callable and is checked against its
@@ -611,14 +614,10 @@ instances for a tuple or anonymous structure follow interface-module
 authorization; a local alias must not grant new authority to implement foreign
 interfaces.
 
-Provide standard structural equality for identical tuple or anonymous
-structure types when each component satisfies the existing `Eq` requirements.
-Resolve the existing `std/ops.Eq` identity and prepare component comparisons
-before lowering; do not compare storage bytes. Structural equality does not
-imply automatic equality for nominal structures or newtypes. Supporting tuples
-of arbitrary arity needs compiler-supported standard instance schemas, not an
-incidental new variadic-generics feature. Hash support can follow the same
-component-based design when supported by each component's protocol.
+The compiler does not derive interface instances from product structure.
+The [standard tuple equality instance](equality.md) requires each component
+to implement `Eq` for its own type. The intrinsic comparison of two unit values
+does not itself supply interface evidence.
 
 Use shared product storage and projection machinery while preserving nominal
 identity and field/position distinctions in semantic types. Source field order
@@ -1085,6 +1084,25 @@ that constraint. Pack declarations are supported on functions, methods,
 interface methods, and effect operations. Pack shapes are checked per call,
 including control effect implementations.
 
+An explicit final type pack `...T` on a function, method, or interface
+instance binds an ordered sequence of zero or more types. In a tuple type
+`(A, ...T)`, substitution appends the sequence after the fixed prefix.
+For an empty pack, `(...T)` becomes `()` and `(A, ...T)` becomes `(A,)`.
+An interface constraint on the pack applies independently to each element.
+Within that constraint, a bare `T` denotes the current element, so
+`...T: Eq[T]` requires each element to implement equality with itself.
+
+A function must expose its pack through a tuple parameter ending in `...T`
+or a variadic parameter `args: ...T`. For example,
+`func identity[...T](v: (...T)) (...T) { return v; }` infers the pack from
+any argument tuple of known arity. Any fixed prefix consumes its components
+first. Other occurrences must agree with the same sequence. If the arity
+depends on an enclosing generic parameter, checking resumes when that
+parameter is bound. Explicit arguments such as
+`identity[bool, i32]((true, 2))` supply the sequence directly. Forwarding
+an empty pack with `identity[...T]` fixes the arity at zero. Instance
+matching is specified in [Interfaces](interfaces.md).
+
 A pack name is not a type or runtime value. It is valid only in compile-time
 iteration or as an explicit expansion. `...args |item| { ... }` checks and
 lowers the body once per element, in order. `callee(...args)` expands elements
@@ -1093,7 +1111,9 @@ and `constant(...N)` expands generic constant arguments. Expanded arguments
 participate in ordinary matching, inference, constraints, and implicit
 conversions. An empty pack contributes no arguments. A pack cannot be indexed,
 assigned, returned, passed as one value, queried with `typeof`, or used as a
-single generic argument. A type pack must be expanded before a type-level
+single generic argument. This also applies to effect bounds, where
+`uses {E[(...T)]}` supplies a tuple type and `uses {E[T]}` is invalid.
+A type pack must be expanded before a type-level
 operation such as `sizeof` can inspect each type.
 
 Ordinary tuple values retain their independent value semantics. `...tuple`

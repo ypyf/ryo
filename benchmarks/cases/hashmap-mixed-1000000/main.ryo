@@ -26,9 +26,7 @@ func main() {
         }
         let finished = time.MonotonicClock.now() |> time.SystemClock{};
         let elapsed = finished.duration_since(started);
-        fmt.print("{}\n", total) catch _ => ();
-        fmt.eprint("ryo_timer_ns={}\n", elapsed.as_nanos()) catch _ => panic();
-    } |> mem.HeapAlloc{} catch Failure[mem.AllocationError].raise(_) => {
-        fmt.print("allocation failure\n") catch _ => ();
-    };
+        fmt.print("{}\n", total);
+        fmt.eprint("ryo_timer_ns={}\n", elapsed.as_nanos());
+    } |> mem.HeapAlloc{};
 }

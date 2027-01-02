@@ -1,0 +1,7 @@
+test "expansion indices are immutable" {
+    ...(true,) |index, _| { index += 1; }
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "declared const"

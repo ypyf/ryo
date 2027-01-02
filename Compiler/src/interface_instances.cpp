@@ -1,15 +1,29 @@
 #include <ryo/compiler/interface_instances.hpp>
 #include <ryo/compiler/type_solver.hpp>
 
+#include <algorithm>
 #include <set>
 
 namespace ryo::compiler {
 namespace {
-GenericBindings variables(TypeSolver &solver, const std::vector<GenericParameter> &parameters)
+std::size_t fixed_components(const HIRType &type)
+{
+    return type.arguments.size() - type.tuple_pack;
+}
+
+GenericBindings variables(TypeSolver &solver, const std::vector<GenericParameter> &parameters,
+    std::optional<std::size_t> pack_length)
 {
     GenericBindings result;
     for (const auto &parameter : parameters) {
-        if (parameter.kind == GenericParameter::Kind::Type)
+        if (parameter.variadic) {
+            if (!pack_length)
+                continue;
+            auto &elements = result.packs[parameter.symbol];
+            elements.reserve(*pack_length);
+            for (std::size_t i = 0; i < *pack_length; ++i)
+                elements.emplace_back(solver.variable());
+        } else if (parameter.kind == GenericParameter::Kind::Type)
             result.types.emplace(parameter.symbol, solver.variable());
         else
             result.constants.emplace(parameter.symbol, solver.constants.variable());
@@ -124,12 +138,12 @@ InterfaceEvidence InterfaceInstances::resolve(
             }
         }
         for (auto bound : entry.constraints.interfaces()) {
-            const auto evidence = self(
-                Implements(substitution.apply(bound.subject), substitution.apply(bound.interface)),
-                self);
-            if (std::holds_alternative<MissingEvidence>(evidence))
-                return MissingEvidence { };
-            pending |= std::holds_alternative<DeferredEvidence>(evidence);
+            for (const auto &requirement : substitution.expand(bound)) {
+                const auto evidence = self(requirement, self);
+                if (std::holds_alternative<MissingEvidence>(evidence))
+                    return MissingEvidence { };
+                pending |= std::holds_alternative<DeferredEvidence>(evidence);
+            }
         }
         active.erase({ interface, target });
         if (pending)
@@ -155,6 +169,10 @@ std::vector<InstanceMatch> InterfaceInstances::find(
             && target.kind != HIRType::Kind::Common
             && (target.kind != pattern.kind || target.symbol != pattern.symbol))
             continue;
+        if (pattern.tuple_pack
+            && (target.kind != HIRType::Kind::Tuple || target.tuple_pack
+                || target.arguments.size() < fixed_components(pattern)))
+            continue;
         if (entry.parameters.empty()) {
             if (!query.inspect(target_type).dependent
                 && (!interface_type || !query.inspect(*interface_type).dependent)) {
@@ -169,7 +187,8 @@ std::vector<InstanceMatch> InterfaceInstances::find(
         TypeImport input(types, local);
         TypeSolver solver(local);
         solver.origins.push_back({ entry.span });
-        auto bindings = variables(solver, entry.parameters);
+        auto bindings = variables(solver, entry.parameters,
+            pattern.tuple_pack ? target.arguments.size() - fixed_components(pattern) : 0);
         TypeSubstitution substitution(local, bindings);
         if (interface_type)
             solver.equate(substitution.apply(input.apply(entry.interface_type)),
@@ -183,7 +202,16 @@ std::vector<InstanceMatch> InterfaceInstances::find(
         InstanceMatch match { index, { } };
         TypeAnalysis analysis(local);
         for (const auto &parameter : entry.parameters) {
-            if (parameter.kind == GenericParameter::Kind::Type) {
+            if (parameter.variadic) {
+                auto &elements = bindings.packs.at(parameter.symbol);
+                for (auto &element : elements)
+                    element = GenericArgument(solution.resolve(element.type_id()));
+                if (std::ranges::any_of(elements, [&](const GenericArgument &element) {
+                        return analysis.inspect(element.type_id()).inference;
+                    }))
+                    break;
+                match.arguments.emplace_back(std::move(elements));
+            } else if (parameter.kind == GenericParameter::Kind::Type) {
                 const auto type = solution.resolve(bindings.types.at(parameter.symbol));
                 if (analysis.inspect(type).inference)
                     break;
@@ -199,8 +227,9 @@ std::vector<InstanceMatch> InterfaceInstances::find(
             continue;
         auto output = input.reverse(types);
         for (auto &argument : match.arguments)
-            argument = argument.is_type() ? GenericArgument(output.apply(argument.type_id()))
-                                          : GenericArgument(output.constant(argument.constant()));
+            argument = argument.is_type()
+                ? GenericArgument(output.apply(argument.type_id()))
+                : GenericArgument::decode(output.constant(argument.encode()));
         result.push_back(std::move(match));
     }
     return result;
@@ -226,13 +255,24 @@ bool InterfaceInstances::overlaps(HIRTypeTable &types, std::size_t left, std::si
     TypeImport input(types, local);
     TypeSolver solver(local);
     solver.origins.push_back({ entries[left].span, entries[right].span });
-    TypeSubstitution a(local, variables(solver, entries[left].parameters));
-    TypeSubstitution b(local, variables(solver, entries[right].parameters));
+    // A closed target fixes the other tail's length. For two open targets
+    // leave the tails symbolic so no particular arity is assumed.
+    const auto length
+        = [](const HIRType &pattern, const HIRType &other) -> std::optional<std::size_t> {
+        if (!pattern.tuple_pack || other.tuple_pack
+            || other.arguments.size() < fixed_components(pattern))
+            return std::nullopt;
+        return other.arguments.size() - fixed_components(pattern);
+    };
+    TypeSubstitution a(
+        local, variables(solver, entries[left].parameters, length(left_target, right_target)));
+    TypeSubstitution b(
+        local, variables(solver, entries[right].parameters, length(right_target, left_target)));
     solver.equate(a.apply(input.apply(entries[left].interface_type)),
         b.apply(input.apply(entries[right].interface_type)), 0);
     solver.equate(a.apply(input.apply(entries[left].target_type)),
         b.apply(input.apply(entries[right].target_type)), 0);
-    const auto solution = solver.unify();
+    const auto solution = solver.unify(TypeSolver::Unification::InstanceOverlap);
     return solution.errors.empty() && solution.constants.conflicts.empty();
 }
 } // namespace ryo::compiler

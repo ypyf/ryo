@@ -292,8 +292,6 @@ private:
     using MemberKey = std::pair<SymbolId, std::string>;
     [[nodiscard]] MemberKey member_key(const HIRType &receiver, std::string_view name) const;
     void collect_methods();
-    void register_tuple_equality();
-    std::set<std::size_t> tuple_arities_;
     void validate_instance_headers();
     void validate_instance_coherence();
     void validate_instances();
@@ -319,7 +317,7 @@ private:
     void validate_constraint(
         const ConstraintExpr &syntax, std::size_t file, const std::vector<std::string> &parameters);
     void check_bound(const GenericArgument &argument, const GenericParameter &parameter,
-        TypeSubstitution substitution, SourceSpan span);
+        TypeSubstitution &substitution, SourceSpan span);
     struct MethodSelection {
         FunctionRef function;
         std::vector<GenericArgument> arguments;
@@ -547,6 +545,8 @@ private:
     [[nodiscard]] bool interface_constraint(const HIRType &type) const;
     [[nodiscard]] bool satisfies_interface_constraint(
         const HIRType &type, const HIRType &constraint) const;
+    void validate_pack_use(
+        const HIRType &type, std::size_t file, SourceSpan span, SymbolId constrained = 0);
     void validate_type(const HIRType &type, std::size_t file_index,
         const std::vector<std::string> &parameters, bool constraint_position = false);
     [[nodiscard]] const TypeDecl &representation_decl(const TypeDecl &type) const;
@@ -622,7 +622,6 @@ private:
     std::optional<HIRType> infer_array_literal(const Expr &expression);
     std::optional<HIRType> infer_unary(const Expr &expression);
     void resolve_equality(const Expr &expression);
-    void check_tuple_equality(TypeId tuple);
     std::optional<HIRType> infer_binary(ScalarOperator operation, const Expr &left_expression,
         const Expr &right_expression, SourceSpan span, bool assignment = false);
     std::optional<HIRType> infer_call(const Expr &expression, const HIRType *expected);
@@ -672,6 +671,8 @@ private:
     std::vector<GenericArgument> function_instance_arguments(
         const FuncDecl &function, const std::vector<GenericArgument> &arguments) const;
     [[nodiscard]] static CheckedExpressions body_environment(const CheckedExpressions &outer);
+    bool valid_expansion_bindings(const Stmt &statement);
+    void bind_expansion_index(const Stmt &statement, std::size_t index);
     void check_function_instances(const CheckedExpressions &baseline);
     HIRType signature_type(const TypeExpr &syntax) const;
     HIRType signature_type(const ConstraintExpr &syntax) const;

@@ -1,0 +1,6 @@
+func accept[...T](v: (...T)) {}
+func main() { accept[...Missing]((1,)); }
+
+// RUN: build
+// EXIT: 1
+// STDERR-CONTAINS: "generic argument expansion requires a parameter pack"

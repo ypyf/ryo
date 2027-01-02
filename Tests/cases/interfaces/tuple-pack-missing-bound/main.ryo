@@ -1,0 +1,13 @@
+type Marker interface {}
+instance Marker for i32 {}
+instance[...T: Marker] Marker for (...T) {}
+
+func require[A: Marker](x: A) {}
+
+test "the last tuple element must also satisfy the bound" {
+    require((1, 2, true));
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "does not satisfy"

@@ -31,7 +31,5 @@ func main() {
         let elapsed = finished.duration_since(started);
         fmt.print("{}\n", result);
         fmt.eprint("ryo_timer_ns={}\n", elapsed.as_nanos());
-    } |> mem.HeapAlloc{} catch Failure[string.StringError].raise(_) => {
-        fmt.print("string failure\n");
-    };
+    } |> mem.HeapAlloc{};
 }

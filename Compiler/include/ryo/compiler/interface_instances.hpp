@@ -8,14 +8,13 @@ namespace ryo::compiler {
 using FunctionId = std::uint32_t;
 
 struct InterfaceInstance {
-    bool tuple_equality = false;
     TypeId interface_type = 0;
     TypeId target_type = 0;
     std::vector<GenericParameter> parameters;
     ConstraintSet constraints = { };
     // Positions correspond to the interface's directly declared methods.
     std::vector<FunctionId> methods;
-    // Generated calls such as tuple equality can only use checked concrete targets.
+    // Methods with dependent bodies are checked for each concrete substitution.
     struct Specialization {
         std::vector<GenericArgument> arguments;
         FunctionId function;

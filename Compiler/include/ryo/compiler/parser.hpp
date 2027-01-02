@@ -267,6 +267,7 @@ struct Stmt {
     std::optional<EnumPattern> pattern;
     ExprPtr second_expression;
     std::string expansion_item;
+    std::optional<std::string> expansion_index;
     std::vector<StmtPtr> body;
     std::vector<StmtPtr> else_body;
     std::vector<SwitchCase> cases;
@@ -339,6 +340,7 @@ struct InstanceSyntax {
     TypeExpr target;
     std::vector<std::string> generic_parameters;
     std::vector<std::optional<ConstraintExpr>> parameter_constraints;
+    std::vector<bool> generic_parameter_packs;
     SourceSpan span;
     // Members occupy a contiguous range in SourceFile::declarations.
     std::size_t first_member = 0;

@@ -471,11 +471,20 @@ selected statements.
 
 Dependent function bodies and their generic callers use frontend instances keyed
 by declaration, variadic arity, and concrete generic arguments. Interface
-calls retain the bound chosen during template checking. For generated tuple
-comparisons the checker requests concrete element equality implementations.
-The instance table maps their checked arguments to verified function IDs.
-Effect summaries
-propagate operation arguments and variadic arities to the enclosing handler
+calls retain the bound chosen during template checking. Tuple type patterns
+retain a trailing pack symbol until a concrete tuple determines the arity.
+Call inference revisits pending tuple shapes as member and projection
+constraints resolve. A shape that still depends on an enclosing parameter
+defers the expression to the concrete frontend instance.
+The instance solver introduces one variable per remaining component. Shared
+type substitution expands the tail and its element constraints. The checker
+binds expansion indices as constants and checks the selected method body
+for each concrete pack. The instance table maps checked arguments to verified
+function IDs. Tuple equality follows this same path as a library method.
+Each instance checks its effect bound after substitution and stores its own
+constraints and operation uses. Declaration summaries keep their original
+parameter identities across these checks.
+Effect summaries propagate operation arguments and variadic arities to the enclosing handler
 so a conditional implementation can be checked per operation use.
 Only concrete bodies of functions that require branch selection are emitted.
 HIR construction emits selected bodies as scoped blocks. It performs no

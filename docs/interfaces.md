@@ -242,12 +242,12 @@ method owner or a separate method set.
 
 An `instance I for T { ... }` declaration establishes the explicit instance
 `I(T)`. The target may be a named value type, pointer, slice, fixed-size array,
-or Unit; aliases use the canonical target. Its methods have that instance as
+or tuple (including `()`). Aliases use the canonical target. Its methods have that instance as
 their sole owner. The interface definition module or the named target type's
 definition module may declare the instance. An unnamed target has no definition
 module: only the interface definition module may declare its instances.
 A named element or pointee does not authorize an instance for its containing
-array, slice, or pointer. The block contains exactly one implementation for each method
+array, slice, pointer, or tuple. The block contains exactly one implementation for each method
 directly declared by its interface. Prerequisite methods are implemented in their own
 instances. An interface with no directly declared methods uses an empty block.
 
@@ -273,6 +273,28 @@ to prove that two patterns' constraints cannot both hold.
 This is a conservative rule: the compiler may reject declarations whose
 constraints in fact have no common satisfying instantiation, because it does not
 prove constraint disjointness during coherence checking.
+
+A final instance type pack must expand at the end of the target tuple.
+The fixed prefix matches first, then the pack binds the remaining types in
+order. The interface module may therefore define one instance for all arities.
+
+```ryo
+instance[...T: Eq[T]] Eq[Self] for (...T) {
+    func eq(self: Self, other: Self) bool {
+        ...self |index, item| {
+            if item != other[index] { return false; }
+        }
+        return true;
+    }
+}
+```
+
+The empty pack satisfies every element constraint vacuously. This instance
+overlaps a separate `Eq[Self] for ()`. A fixed tuple target determines the
+arity when checking overlap with a pack. For two open targets, the shared
+fixed prefix and interface arguments must establish disjointness. Nested
+tuples follow the same rule. Unknown tails are treated conservatively, so
+relationships between repeated tails alone cannot establish disjointness.
 
 For example, `instance[T: Hash] Marker for Array[T]` overlaps
 `instance Marker for Array[User]` when `User` satisfies `Hash`; both select the

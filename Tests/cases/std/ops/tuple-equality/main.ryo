@@ -1,0 +1,36 @@
+import { Eq } from "std/ops";
+import "std/testing";
+
+type Probe struct { calls: *i32, value: i32 }
+
+instance Eq[Self] for Probe {
+    func eq(self: Self, other: Self) bool {
+        *self.calls += 1;
+        return self.value == other.value;
+    }
+}
+
+func equal[T: Eq[T]](a: T, b: T) bool { return Eq[T](T).eq(a, b); }
+
+test "tuple comparison infers integer literals from either operand" {
+    let wide: (i64,) = (1,);
+    testing.expect((1,) == wide);
+    testing.expect(wide == (1,));
+    testing.expect(wide != (2,));
+}
+
+test "tuple Eq uses explicit evidence for every arity" {
+    testing.expect(equal((), ()));
+    testing.expect(equal((true,), (true,)));
+    let wide = (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, true);
+    testing.expect(equal(wide, wide));
+    testing.expect(wide != (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, false));
+}
+
+test "tuple Eq compares left to right and stops on the first mismatch" {
+    var calls: i32 = 0;
+    let a = Probe{calls: &calls, value: 1};
+    let b = Probe{calls: &calls, value: 2};
+    testing.expect((true, a, a, a) != (true, a, b, a));
+    testing.expect_eq(2, calls);
+}

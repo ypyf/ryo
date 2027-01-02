@@ -1,0 +1,9 @@
+func identity[...T](v: (...T)) (...T) { return v; }
+
+test "a value is not a type pack element" {
+    identity[3]((1,));
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "type parameter pack requires type arguments"

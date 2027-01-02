@@ -1,0 +1,64 @@
+import "std/testing";
+
+type Score interface { pub score(self) usize; }
+
+instance Score for i32 {
+    func score(self: Self) usize { return usize(self); }
+}
+
+instance Score for bool {
+    func score(self: Self) usize {
+        if self { return 3; }
+        return 1;
+    }
+}
+
+instance[...T: Score] Score for (...T) {
+    func score(self: Self) usize {
+        var total: usize = 0;
+        ...self |i, item| {
+            total += item.score() + i;
+        }
+        return total;
+    }
+}
+
+func measure[A: Score](x: A) usize { return Score(A).score(x); }
+
+test "each tuple component supplies its own instance" {
+    testing.expect_eq(usize(6), (2, true).score());
+    testing.expect_eq(usize(0), measure(()));
+    testing.expect_eq(usize(3), measure((true,)));
+    testing.expect_eq(usize(8), measure(((2, true), false)));
+}
+
+type Prefix interface { pub value(self) i32; }
+
+instance[...T] Prefix for (i32, ...T) {
+    func value(self: Self) i32 { return self[0]; }
+}
+
+instance[...T] Prefix for (bool, ...T) {
+    func value(self: Self) i32 { return 9; }
+}
+
+test "fixed prefixes distinguish open tuple targets" {
+    testing.expect_eq(4, (4,).value());
+    testing.expect_eq(4, (4, true, 3).value());
+    testing.expect_eq(9, (true, 4).value());
+}
+
+type Match[A] interface { pub matches(self, other: A) bool; }
+
+instance[...T] Match[Self] for (...T) {
+    func matches(self: Self, other: Self) bool { return true; }
+}
+
+instance[...T] Match[i32] for (...T) {
+    func matches(self: Self, other: i32) bool { return other == 0; }
+}
+
+test "an open tuple cannot overlap a scalar interface argument" {
+    testing.expect(Match[(bool,)]((bool,)).matches((true,), (false,)));
+    testing.expect(!Match[i32]((bool,)).matches((true,), 1));
+}

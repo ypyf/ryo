@@ -1,0 +1,7 @@
+test "expansion names must be distinct even for an empty tuple" {
+    ...() |item, item| {}
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "duplicate local name"

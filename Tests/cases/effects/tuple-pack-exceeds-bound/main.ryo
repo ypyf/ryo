@@ -1,0 +1,9 @@
+type E[A] error { bad(); }
+
+func fail[...T](v: (...T)) uses {} { E[(...T)].bad(); }
+func main() { fail((1, true)); }
+
+// RUN: build
+// EXIT: 1
+// STDERR-CONTAINS: "exceeds uses bound"
+// DIAGNOSTIC-COUNT: 1

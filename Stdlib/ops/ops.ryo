@@ -100,9 +100,13 @@ instance Eq[Self] for f128 {
     }
 }
 
-instance Eq[Self] for () {
-    @inline
+instance[...T: Eq[T]] Eq[Self] for (...T) {
     func eq(self: Self, other: Self) bool {
+        ...self |index, item| {
+            if item != other[index] {
+                return false;
+            }
+        }
         return true;
     }
 }

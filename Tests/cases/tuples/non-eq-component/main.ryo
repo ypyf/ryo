@@ -1,3 +1,5 @@
+import "std/ops";
+
 type Value struct { number: i32 }
 test "tuple equality requires component evidence" {
     let a = (Value{number: 1},);

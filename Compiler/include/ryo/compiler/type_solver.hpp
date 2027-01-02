@@ -66,7 +66,8 @@ public:
     void require_pointer(TypeId term, std::size_t origin);
     void require_nil_compatible(TypeId term, std::size_t origin);
     void require_equality_comparable(TypeId left, TypeId right, std::size_t origin);
-    [[nodiscard]] TypeSolution unify() const;
+    enum class Unification { Exact, InstanceOverlap };
+    [[nodiscard]] TypeSolution unify(Unification mode = Unification::Exact) const;
     [[nodiscard]] TypeSolution solve_constraints(
         TypeSolution solution, TypeId default_integer, bool finalize = true) const;
 

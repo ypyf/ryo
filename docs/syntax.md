@@ -217,6 +217,7 @@ slice_type     ::= "[" "]" [ "const" ] type_expr
 array_type     ::= "[" expression "]" type_expr
 inferred_array_type ::= "[" "_" "]" type_expr
 tuple_type     ::= "()" | "(" type_expr "," [ type_expr { "," type_expr } [ "," ] ] ")"
+                 | "(" { type_expr "," } "..." identifier [ "," ] ")"
 grouped_type   ::= "(" type_expr ")"
 anonymous_struct_type ::= "struct" "{" [ anonymous_field_decl { "," anonymous_field_decl } [ "," ] ] "}"
 anonymous_field_decl ::= identifier ":" type_expr
@@ -428,7 +429,7 @@ c_parameter_list ::= parameter_list_fixed | parameter { "," parameter } "," "...
 c_export_decl    ::= "export" '"C"' "func" identifier "(" [ parameter_list_fixed ] ")"
                      [ return_type ] [ "as" string ] block
 method_decl     ::= { attribute } [ "pub" ] function_decl
-instance_decl   ::= "instance" [ type_params ] named_type "for" type_expr
+instance_decl   ::= "instance" [ function_type_params ] named_type "for" type_expr
                     "{" { instance_member } "}"
 instance_member ::= { attribute } function_decl | { attribute } control_decl
 control_decl    ::= "control" identifier [ type_params ]
@@ -446,8 +447,7 @@ result_type     ::= named_type | pointer_type | slice_type | array_type | tuple_
 effect_name     ::= named_type
 effect_set      ::= "{" [ effect_item { "," effect_item } ] "}"
 effect_item     ::= effect_name | ".." identifier
-function_type_params ::= "[" function_type_parameter { "," function_type_parameter } [ "," ] "]"
-function_type_parameter ::= type_parameter
+function_type_params ::= "[" { type_parameter "," } [ "..." ] type_parameter [ "," ] "]"
 ```
 
 Omitting a callable result type means `()`; a function body may reach its end
@@ -493,6 +493,12 @@ Selecting the method and any automatic address-taking require semantic
 analysis. The type-qualified form has only its written arguments. Call and
 argument rules are defined in [Type System Specification](semantic.md) and
 [Interfaces](interfaces.md).
+
+Functions and instances may declare a final type pack as `[...T]` or
+`[...T: Constraint]`. In a tuple type, a final `...T` expands that pack,
+as in `(...T)` or `(Head, ...T)`. The parentheses form a tuple even when
+the expansion contributes only one component. A tuple rest pattern after
+`is` follows the separate pattern grammar.
 
 The `...` parameter form is restricted to the final position by the grammar.
 A parameter list may contain one optional trailing comma. Parameter packs are
@@ -695,7 +701,7 @@ assign_op          ::= "=" | "+=" | "-=" | "*=" | "/=" | "%="
 if_stmt            ::= "if" expression [ "case" enum_pattern ] block
                        [ "else" ( if_stmt | block ) ]
 while_stmt         ::= "while" expression block
-compile_time_expansion ::= "..." expression "|" expansion_binding "|" block
+compile_time_expansion ::= "..." expression "|" [ expansion_binding "," ] expansion_binding "|" block
 expansion_binding  ::= identifier | "_"
 return_stmt        ::= "return" [ expression ]
 switch_stmt        ::= "switch" expression "{" { case_clause } "}"
@@ -740,7 +746,8 @@ Switch selection and case validity are defined in
 [Generic Constants](generic-constants.md#specialization-and-selected-branches).
 
 `compile_time_expansion` is a statement that expands a tuple body once per
-component. Its binding names the component value or uses `_` to discard it.
+component. Use `|item|` for the component or `|index, item|` to bind its
+position as well. Either binding can be discarded with `_`.
 The iterable expression ends at the first top-level `|`; parenthesize a bitwise-OR
 expression used as the iterable. Its tuple shape and per-component types are
 determined by ordinary type checking, as defined in

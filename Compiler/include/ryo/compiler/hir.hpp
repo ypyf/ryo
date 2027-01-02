@@ -106,6 +106,8 @@ struct HIRType {
     bool read_only = false;
     std::vector<TypeId> function_effects = { };
     bool c_variadic = false;
+    // The final tuple component is a type parameter to splice at substitution.
+    bool tuple_pack = false;
 };
 
 [[nodiscard]] inline bool is_unit_type(const HIRType &type)
@@ -146,7 +148,7 @@ public:
 private:
     using NodeKey = std::tuple<HIRType::Kind, SymbolId, SymbolId, SymbolId, HIRType::EffectKind,
         std::string, std::vector<std::variant<TypeId, std::string>>, std::optional<std::string>,
-        bool, bool, std::vector<TypeId>>;
+        bool, bool, bool, std::vector<TypeId>>;
     std::map<NodeKey, TypeId> nodes_;
     std::unordered_map<SymbolId, TypeId> definitions_;
     struct InstanceState {
@@ -256,6 +258,7 @@ public:
     TypeId apply(TypeId source);
     HIRType apply(const HIRType &type);
     GenericArgument argument(const GenericArgument &source);
+    std::vector<Implements> expand(Implements bound);
     ConstantExpression constant(const ConstantExpression &expression);
 
 private:

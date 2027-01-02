@@ -1,0 +1,67 @@
+import "std/testing";
+
+func identity[...T](v: (...T)) (...T) { return v; }
+func forward[...U](x: (...U)) (...U) { return identity[...U](x); }
+func prefixed[A, ...T](v: (A, ...T)) (A, ...T) { return v; }
+
+func same[...T](a: (...T), b: (...T)) bool { return true; }
+func compare[A](a: A) bool {
+    return same(a, (true,)) && same((true,), a);
+}
+func relay[A](a: A) A {
+    let value = identity(a);
+    return identity(value);
+}
+
+type Source struct {
+    func pair(self: Self) (bool, i32) { return (true, 2); }
+}
+
+test "tuple packs preserve order and arity during inference and forwarding" {
+    testing.expect_eq((), forward(()));
+    testing.expect_eq((1,), prefixed((1,)));
+    testing.expect_eq((true, 2), identity(Source{}.pair()));
+    testing.expect_eq((true, 2), identity[bool, i32]((true, 2)));
+    testing.expect_eq((1, (true,), 2), prefixed((1, (true,), 2)));
+    testing.expect_eq((true, 2), forward((true, 2)));
+}
+
+const size(...T): usize = sizeof((...T));
+const count(...T): usize = {
+    var n: usize = 0;
+    ...T |i, _| { n = i + 1; }
+    return n;
+};
+
+test "type packs form tuple types and supply constant indices" {
+    testing.expect(size(i32, bool) == sizeof((i32, bool)));
+    testing.expect(count() == 0);
+    testing.expect(count(i32, bool, i32) == 3);
+}
+
+type Counter struct {
+    func length[...T](self: Self, values: (...T)) usize {
+        var n: usize = 0;
+        ...values |index, _| { n = index + 1; }
+        return n;
+    }
+}
+
+func length_of[A](v: A) usize { return Counter{}.length(v); }
+func forwarded_length[...T](v: (...T)) usize { return Counter{}.length[...T](v); }
+
+test "tuple shape can come from another argument or a later specialization" {
+    testing.expect(compare((false,)));
+    testing.expect_eq((), relay(()));
+    testing.expect_eq((true, 2), relay((true, 2)));
+    testing.expect(length_of(()) == 0);
+    testing.expect(length_of((true, 2)) == 2);
+    testing.expect(forwarded_length(()) == 0);
+    testing.expect(forwarded_length((true, 2)) == 2);
+}
+
+test "methods accept inferred and explicit packs" {
+    testing.expect(Counter{}.length(Source{}.pair()) == 2);
+    testing.expect(Counter{}.length[bool]((true,)) == 1);
+    testing.expect(Counter{}.length(()) == 0);
+}

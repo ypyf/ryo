@@ -1,0 +1,10 @@
+import "std/ops";
+import "std/testing";
+
+test "tuple comparison requires matching types at every position" {
+    testing.expect((1, true) == (1, 2));
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "equality-comparable type"

@@ -1,0 +1,7 @@
+func same[...T](a: (...T), b: (...T)) bool { return true; }
+func compare[A](a: A) bool { return same(a, (true,)); }
+func main() { compare((true, 1)); }
+
+// RUN: build
+// EXIT: 1
+// STDERR-CONTAINS: "conflicting type requirements"

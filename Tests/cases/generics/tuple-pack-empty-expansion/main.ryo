@@ -1,0 +1,7 @@
+func accept[...T](v: (...T)) {}
+func forward[...T](v: (...T)) { accept[...T]((1,)); }
+func main() { forward(()); }
+
+// RUN: build
+// EXIT: 1
+// STDERR-CONTAINS: "tuple initializer has the wrong number of components"

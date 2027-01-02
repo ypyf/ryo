@@ -1562,7 +1562,7 @@ public:
             for (std::size_t method = 0; method < implementation.methods.size(); ++method) {
                 const auto original = implementation.methods[method];
                 const auto found = function_sources_.find(original);
-                if (implementation.tuple_equality || found == function_sources_.end())
+                if (found == function_sources_.end())
                     continue;
                 if (ordinary_facts->deferred_functions.contains(found->second)) {
                     auto &targets = implementation.specialized_methods[method];
@@ -1588,7 +1588,6 @@ public:
         }
         facts_ = ordinary_facts;
         build_global_initializer();
-        build_tuple_equality();
         for (auto &expression : program_.expressions)
             if (expression.kind == HIRExpressionKind::FunctionAddress && expression.resolved_call) {
                 const auto target = std::ranges::find(
@@ -2622,84 +2621,6 @@ private:
             scopes_.pop_back();
         }
         return result;
-    }
-
-    void build_tuple_equality()
-    {
-        FunctionId next = 0;
-        for (const auto &function : program_.functions)
-            next = std::max(next, function.id + 1);
-        for (auto &instance : program_.instances.entries) {
-            if (!instance.tuple_equality)
-                continue;
-            HIRFunction function;
-            function.id = next++;
-            instance.methods = { function.id };
-            function.name = "__tuple_eq";
-            function.file_index = instance.file_index;
-            function.generic_parameters = instance.parameters;
-            const auto &interface = program_.types.records[program_.types.resolve_alias(
-                instance.interface_type)];
-            function.return_type = *interface.interface_methods.front().return_type;
-            function.declaration = add_declaration(HIRDeclarationKind::Function, function.name,
-                function.return_type, std::nullopt, instance.span);
-            const auto append = [&](HIRExpression expression) {
-                expression.id = static_cast<NodeId>(program_.expressions.size());
-                expression.span = instance.span;
-                program_.expressions.push_back(std::move(expression));
-                return static_cast<NodeId>(program_.expressions.size() - 1);
-            };
-            for (const auto *name : { "left", "right" }) {
-                const auto id = add_declaration(HIRDeclarationKind::Parameter, name,
-                    instance.target_type, function.declaration, instance.span);
-                function.parameters.push_back({ id, name, instance.target_type, instance.span });
-            }
-            std::optional<NodeId> combined;
-            const auto &tuple = program_.types.records[instance.target_type];
-            for (std::size_t i = 0; i < tuple.arguments.size(); ++i) {
-                const auto type = tuple.arguments[i].type_id();
-                HIRExpression compare;
-                compare.kind = HIRExpressionKind::Call;
-                compare.type = function.return_type;
-                HIRInterfaceCall requirement { .dispatch = EqualityCall { } };
-                requirement.parameter_types = { type, type };
-                requirement.return_type = function.return_type;
-                compare.resolved_call
-                    = HIRCallTarget { HIRCallTarget::Kind::Interface, requirement, 0, { } };
-                for (const auto &parameter : function.parameters) {
-                    HIRExpression read;
-                    read.kind = HIRExpressionKind::Read;
-                    read.type = instance.target_type;
-                    read.category = HIRValueCategory::Location;
-                    read.declaration = parameter.declaration;
-                    HIRExpression projection;
-                    projection.kind = HIRExpressionKind::Index;
-                    projection.type = type;
-                    projection.category = HIRValueCategory::Location;
-                    projection.operand = append(std::move(read));
-                    projection.tuple_index = i;
-                    compare.arguments.push_back({ append(std::move(projection)), type });
-                }
-                auto comparison = append(std::move(compare));
-                if (combined) {
-                    HIRExpression conjunction;
-                    conjunction.kind = HIRExpressionKind::Binary;
-                    conjunction.type = function.return_type;
-                    conjunction.scalar_operator = ScalarOperator::LogicalAnd;
-                    conjunction.left = *combined;
-                    conjunction.right = comparison;
-                    comparison = append(std::move(conjunction));
-                }
-                combined = comparison;
-            }
-            HIRStatement statement;
-            statement.id = static_cast<NodeId>(program_.statements.size());
-            statement.kind = HIRStatementKind::Return;
-            statement.expression = combined;
-            function.body.push_back(statement.id);
-            program_.statements.push_back(std::move(statement));
-            program_.functions.push_back(std::move(function));
-        }
     }
 
     NodeId append_conversion(NodeId original, TypeId target, SourceSpan span)

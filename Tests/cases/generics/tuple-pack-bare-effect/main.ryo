@@ -1,0 +1,7 @@
+type E[A] error { bad(); }
+
+func f[...T](v: (...T)) uses {E[T]} {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "parameter pack requires expansion"

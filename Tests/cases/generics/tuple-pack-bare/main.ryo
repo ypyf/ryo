@@ -1,0 +1,5 @@
+func first[...T](v: (...T)) T { return v[0]; }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "parameter pack requires expansion"

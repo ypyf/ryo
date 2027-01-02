@@ -325,8 +325,17 @@ void ConstraintSet::add(
 
 void ConstraintSet::substitute(HIRTypeTable &types, TypeSubstitution &substitution)
 {
-    transform(
-        types, [&](TypeId t) { return substitution.apply(t); },
-        [&](const ConstantExpression &c) { return substitution.constant(c); });
+    ConstraintSet result;
+    for (auto &entry : entries_) {
+        if (const auto *bound = std::get_if<Implements>(&entry.payload)) {
+            for (auto requirement : substitution.expand(*bound))
+                result.add(requirement, entry.origins, types);
+            continue;
+        }
+        entry.transform([&](TypeId t) { return substitution.apply(t); },
+            [&](const ConstantExpression &c) { return substitution.constant(c); });
+        result.add(std::move(entry.payload), entry.origins, types);
+    }
+    *this = std::move(result);
 }
 }

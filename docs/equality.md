@@ -97,6 +97,12 @@ instance does not override its operator or make its implementation recursively
 call itself. A pair of intrinsic operand types that fails the built-in
 comparison rules is rejected rather than falling back to instance lookup.
 
+The `std/ops` instance `instance[...T: Eq[T]] Eq[Self] for (...T)` compares
+two tuples of the same type in ascending index order. Each component must
+satisfy its own `Eq` bound, including components after the first mismatch.
+At run time comparison stops at the first unequal pair. The empty tuple
+satisfies the bound with no component comparisons.
+
 `std/ops` defines homogeneous instances for `[N]T`, `[]T`, and `[]const T`,
 each requiring `T: Eq[T]`, including when the length is zero.
 Both operands are evaluated before comparison. Slices of different lengths
@@ -178,8 +184,8 @@ does not synthesize interface evidence: an explicit `T: Eq[T]` bound still
 needs an instance. The standard library provides primitive instances listed in
 [Standard Library](standard-library.md#stdops). Arrays and slices obtain
 homogeneous interface evidence from their library instances.
-Pointer and Unit operators remain intrinsic; their explicit library instances
-also make them usable as elements and generic `Eq` arguments.
+Pointer and Unit operators remain intrinsic. Pointer instances and the
+empty expansion of the tuple instance supply their `Eq` evidence.
 
 The protocol does not make user-defined function calls compile-time constant
 expressions. Constant folding may optimize a comparison while preserving its

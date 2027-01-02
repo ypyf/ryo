@@ -36,6 +36,12 @@ std::vector<std::string> HIRTypeTable::validate() const
                 || std::ranges::any_of(
                     type.arguments, [](const auto &argument) { return !argument.is_type(); })))
             errors.emplace_back("C function type requires a result and valid parameter types");
+        if (type.tuple_pack
+            && (type.kind != HIRType::Kind::Tuple || type.arguments.empty()
+                || !type.arguments.back().is_type()
+                || type.arguments.back().type_id() >= records.size()
+                || !records[type.arguments.back().type_id()].parameter))
+            errors.emplace_back("tuple expansion requires a trailing type parameter");
         if (type.c_variadic && type.kind != HIRType::Kind::CFunction)
             errors.emplace_back("only C function types carry C variadic metadata");
         for (auto bound : type.constraints.interfaces()) {
@@ -162,13 +168,14 @@ TypeId HIRTypeTable::intern(const HIRType &type)
         type.symbol || type.effect_declaration || type.parameter ? std::string { } : type.name,
         std::move(arguments),
         type.array_length ? std::optional { type.array_length->identity() } : std::nullopt,
-        type.read_only, type.c_variadic, effects };
+        type.read_only, type.c_variadic, type.tuple_pack, effects };
     if (const auto found = nodes_.find(key); found != nodes_.end())
         return found->second;
     const auto id = static_cast<TypeId>(records.size());
     auto &record = records.emplace_back();
     record.kind = type.kind;
     record.c_variadic = type.c_variadic;
+    record.tuple_pack = type.tuple_pack;
     record.function_effects = std::move(effects);
     record.read_only = type.read_only;
     record.name = type.name;
@@ -569,9 +576,17 @@ TypeId TypeSubstitution::apply(TypeId source)
     auto type = original;
     for (auto &effect : type.function_effects)
         effect = apply(effect);
-    for (auto &argument : type.arguments)
-        argument = argument.is_type() ? GenericArgument { apply(argument.type_id()) }
-                                      : GenericArgument::decode(constant(argument.encode()));
+    const auto fixed = type.arguments.size() - type.tuple_pack;
+    for (std::size_t i = 0; i < fixed; ++i)
+        type.arguments[i] = argument(type.arguments[i]);
+    if (type.tuple_pack) {
+        const auto symbol = types_.records[type.arguments.back().type_id()].parameter;
+        if (const auto pack = bindings_.packs.find(symbol); pack != bindings_.packs.end()) {
+            type.arguments.pop_back();
+            type.arguments.insert(type.arguments.end(), pack->second.begin(), pack->second.end());
+            type.tuple_pack = false;
+        }
+    }
     if (type.array_length)
         type.array_length = constant(*type.array_length);
     const auto result = TypeNormalizer(types_).rebuild(type);
@@ -595,6 +610,26 @@ GenericArgument TypeSubstitution::argument(const GenericArgument &source)
     }
     return source.is_type() ? GenericArgument { apply(source.type_id()) }
                             : GenericArgument { constant(source.constant()) };
+}
+
+std::vector<Implements> TypeSubstitution::expand(Implements bound)
+{
+    const auto symbol = types_.records[bound.subject].parameter;
+    const auto pack = bindings_.packs.find(symbol);
+    if (pack == bindings_.packs.end())
+        return { Implements(apply(bound.subject), apply(bound.interface)) };
+    std::vector<Implements> result;
+    result.reserve(pack->second.size());
+    if (pack->second.empty())
+        return result;
+    // Expand tuple tails and substitute other parameters once. A bare use
+    // of the constrained pack in its own bound denotes the current element.
+    const auto interface = apply(bound.interface);
+    for (const auto &element : pack->second) {
+        TypeSubstitution item(types_, std::span { &symbol, 1 }, element.type_id());
+        result.emplace_back(element.type_id(), item.apply(interface));
+    }
+    return result;
 }
 
 ConstantExpression TypeSubstitution::constant(const ConstantExpression &expression)
@@ -815,7 +850,7 @@ bool HIRTypeTable::incomplete(TypeId id) const
 bool compatible_shape(const HIRType &a, const HIRType &b, bool conversion)
 {
     if (a.kind != b.kind || a.read_only != b.read_only || a.c_variadic != b.c_variadic
-        || a.symbol != b.symbol || a.parameter != b.parameter
+        || a.tuple_pack != b.tuple_pack || a.symbol != b.symbol || a.parameter != b.parameter
         || a.effect_declaration != b.effect_declaration || a.effect_kind != b.effect_kind
         || a.arguments.size() != b.arguments.size()
         || a.array_length.has_value() != b.array_length.has_value()
@@ -871,9 +906,11 @@ std::string HIRTypeTable::display(TypeId id) const
         for (std::size_t i = 0; i < type.arguments.size(); ++i) {
             if (i)
                 result += ", ";
+            if (type.tuple_pack && i + 1 == type.arguments.size())
+                result += "...";
             result += display(type.arguments[i].type_id());
         }
-        return result + (type.arguments.size() == 1 ? ",)" : ")");
+        return result + (!type.tuple_pack && type.arguments.size() == 1 ? ",)" : ")");
     }
     case HIRType::Kind::Never:
         return "Never";
